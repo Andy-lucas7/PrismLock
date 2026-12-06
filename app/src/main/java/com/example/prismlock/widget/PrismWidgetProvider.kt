@@ -88,7 +88,7 @@ class PrismWidgetProvider : AppWidgetProvider() {
         const val ACTION_WIDGET_TICK = "com.example.prismlock.ACTION_WIDGET_TICK"
         private const val TICK_REQUEST_CODE = 702
         private val CLOCK_TOKENS = Regex(
-            "df\\(|tf\\(|\\{(HH|H|hh|h|mm|m|ss|s|a|EEE|EEEE|dd|d|MM|MMM|MMMM|yyyy|yy|dayprog)[^}]*}|\\{=",
+            "df\\(|tf\\(|\\{(HH|H|hh|h|mm|m|ss|s|a|EEE|EEEE|dd|d|MM|MMM|MMMM|yyyy|yy|dayprog)[^}]*\\}|\\{=",
         )
         const val EXTRA_NODE_ID = "com.example.prismlock.EXTRA_NODE_ID"
         private const val MIN_TARGET_DP = 40f
