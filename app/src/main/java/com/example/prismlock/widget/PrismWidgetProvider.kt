@@ -333,6 +333,39 @@ class PrismWidgetProvider : AppWidgetProvider() {
             return bmp
         }
 
+        /**
+         * Tamanho real do widget na orientação atual. No retrato a célula usa a largura mínima e a
+         * altura máxima (e o inverso na paisagem); OPTION_APPWIDGET_SIZES, quando existe, já traz as duas.
+         */
+        private fun slotSizeDp(ctx: Context, opts: android.os.Bundle): Pair<Float, Float> {
+            val portrait = ctx.resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            val sizes = opts.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java)
+                ?.filter { it.width > 10f && it.height > 10f }
+            if (!sizes.isNullOrEmpty()) {
+                val pick = if (portrait) sizes.maxBy { it.height / it.width } else sizes.minBy { it.height / it.width }
+                return pick.width to pick.height
+            }
+            val minW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280).coerceAtLeast(40).toFloat()
+            val maxW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, minW.toInt()).coerceAtLeast(40).toFloat()
+            val minH = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 140).coerceAtLeast(40).toFloat()
+            val maxH = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, minH.toInt()).coerceAtLeast(40).toFloat()
+            return if (portrait) minW to maxH else maxW to minH
+        }
+
+        /**
+         * Bitmap no tamanho de pixels real do widget (texto nítido, sem esticar), limitado ao orçamento
+         * do binder: widgets grandes reduzem proporcionalmente, pequenos não gastam memória à toa.
+         */
+        internal fun widgetBitmapSize(slotWDp: Float, aspect: Float, density: Float): Pair<Int, Int> {
+            val maxPixels = 300_000f
+            val realW = slotWDp * density
+            val realH = realW / aspect
+            val fit = kotlin.math.min(1f, sqrt(maxPixels / (realW * realH).coerceAtLeast(1f)))
+            val w = (realW * fit).roundToInt().coerceIn(96, 1080)
+            val h = (w / aspect).roundToInt().coerceIn(48, 1080)
+            return w to h
+        }
+
         private suspend fun renderAndPushWidgets(
             ctx: Context,
             appWidgetManager: AppWidgetManager,
@@ -353,20 +386,11 @@ class PrismWidgetProvider : AppWidgetProvider() {
                     val widget = ProjectStore.getWidgetForInstance(ctx, id)
                     if (!anyClock && widget.dependsOnClock()) anyClock = true
                     val opts = appWidgetManager.getAppWidgetOptions(id)
-                    val sizes = opts.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java)
-                    val slotSize = sizes?.firstOrNull { it.width > 10f && it.height > 10f }
-                    val slotWDp = slotSize?.width
-                        ?: opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280).coerceAtLeast(100).toFloat()
-                    val slotHDp = slotSize?.height
-                        ?: opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 140).coerceAtLeast(64).toFloat()
+                    val (slotWDp, slotHDp) = slotSizeDp(ctx, opts)
                     val aspect = (slotWDp / slotHDp).takeIf { it > 0.25f }
                         ?.coerceIn(WIDGET_ASPECT_MIN, WIDGET_ASPECT_MAX)
                         ?: widget.widgetAspect.coerceIn(WIDGET_ASPECT_MIN, WIDGET_ASPECT_MAX)
-
-                    // Keep binder payload strictly under ~1.2 MB (max ~300k ARGB_8888 pixels)
-                    val maxPixels = 300_000f
-                    val targetW = sqrt(maxPixels * aspect).roundToInt().coerceIn(320, 860)
-                    val targetH = (targetW / aspect).roundToInt().coerceIn(180, 860)
+                    val (targetW, targetH) = widgetBitmapSize(slotWDp, aspect, ctx.resources.displayMetrics.density)
 
                     val globals = widget.globalsMap()
                     val evalSig = buildString {

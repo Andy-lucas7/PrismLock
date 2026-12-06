@@ -1083,6 +1083,11 @@ class PrismWallpaperService : WallpaperService() {
                     drawOnce()
                 }
                 addListener(object : AnimatorListenerAdapter() {
+                    // Animação interrompida não pode deixar o relógio parado em 96% do tamanho e deslocado.
+                    override fun onAnimationCancel(animation: Animator) {
+                        wakeProgress = 1f
+                    }
+
                     override fun onAnimationEnd(animation: Animator) {
                         if (isCurrentEngine() && wakeProgress >= 0.998f) {
                             scope.launchSafe { trimAndReleaseBuffers() }
