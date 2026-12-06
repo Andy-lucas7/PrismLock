@@ -410,6 +410,15 @@ internal fun BackgroundContextPanel(
         val activeGalleryItem = galleryItems.firstOrNull { it.first == activePreviewUri } ?: galleryItems.firstOrNull()
         val activeImage3dOn = !project.isWidget && activeGalleryItem != null && !activeIsVideo && project.depth && project.isDepthEnabledFor(activeGalleryItem.second)
 
+        if (activeIsVideo && activeGalleryItem != null && !project.isWidget) {
+            VideoTrimSection(
+                uri = activeGalleryItem.first,
+                mediaKey = activeGalleryItem.second,
+                project = project,
+                onCommit = onCommit
+            )
+        }
+
         if (activeImage3dOn) {
             StudioSection(
                 title = "Profundidade 3D (Bokeh & Color Pop)",

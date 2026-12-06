@@ -590,10 +590,12 @@ object PrismPackageManager {
 
         val assetFiles = extractedAssets.values.distinctBy { it.absolutePath }.filter { it.isFile }.sortedBy { it.name.lowercase() }
         val newOverrides = LinkedHashMap<String, Boolean>(baseProject.depthOverrides)
+        val newTrims = LinkedHashMap(baseProject.videoTrims)
         bundleManifest?.media?.forEach { item ->
             val target = extractedAssets[item.entryPath] ?: extractedAssets[File(item.entryPath).name]
             target?.let { dst ->
                 newOverrides[dst.name] = item.depthEnabled
+                baseProject.videoTrims[item.originalKey]?.let { newTrims[dst.name] = it }
             }
         }
 
@@ -637,6 +639,7 @@ object PrismPackageManager {
             folderUri = restoredFolderUri,
             imageUri = restoredImageUri,
             depthOverrides = newOverrides,
+            videoTrims = newTrims,
             customAssets = restoredCustomAssets
         )
     }

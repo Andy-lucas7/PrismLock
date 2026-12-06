@@ -292,6 +292,15 @@ fun InteractiveLockPreview(
         }
     }
 
+    LaunchedEffect(previewVideoRenderer, activePreviewUri, isVideoPreview, project.videoTrims) {
+        val vr = previewVideoRenderer ?: return@LaunchedEffect
+        val uri = activePreviewUri ?: return@LaunchedEffect
+        if (!isVideoPreview) return@LaunchedEffect
+        val key = withContext(Dispatchers.IO) { WallpaperCarousel.imageKey(ctx, uri) }
+        val t = project.videoTrims[key] ?: com.example.prismlock.model.VideoTrim()
+        vr.setTrim(t.startMs, t.endMs, t.loop)
+    }
+
     LaunchedEffect(renderer, project.id) {
         renderer.clearShaderCachesForHome()
         renderer.setAllowStaleLensOnMiss(true)

@@ -167,6 +167,19 @@ data class LayerNode(
             fxAsset.isNotEmpty()
 }
 
+/**
+ * Trecho do vídeo que toca na tela de bloqueio. [endMs] = 0 significa até o fim do arquivo.
+ * Com [loop] falso o vídeo toca uma vez a cada vez que a tela liga e congela no último quadro do trecho.
+ */
+@Serializable
+data class VideoTrim(
+    val startMs: Long = 0L,
+    val endMs: Long = 0L,
+    val loop: Boolean = true
+) {
+    val isDefault: Boolean get() = startMs <= 0L && endMs <= 0L && loop
+}
+
 const val WIDGET_ASPECT_MIN = 0.6f
 const val WIDGET_ASPECT_MAX = 4.5f
 
@@ -184,6 +197,8 @@ data class Project(
     val depthGuard: Boolean = true,
     val defaultDepthForNewImages: Boolean = true,
     val depthOverrides: Map<String, Boolean> = emptyMap(),
+    /** Corte de cada vídeo do fundo, pela mesma chave de mídia de depthOverrides. */
+    val videoTrims: Map<String, VideoTrim> = emptyMap(),
     val depthBgBlur: Float = 0f,
     val depthBgDesaturate: Float = 0f,
     val depthInvertColorPop: Boolean = false,

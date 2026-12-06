@@ -37,6 +37,7 @@ import com.example.prismlock.model.Cond
 import com.example.prismlock.model.Fill
 import com.example.prismlock.model.LayerType
 import com.example.prismlock.model.Project
+import com.example.prismlock.model.VideoTrim
 import com.example.prismlock.model.flatten
 import com.example.prismlock.widget.PrismWidgetProvider
 import kotlinx.coroutines.CoroutineScope
@@ -711,6 +712,7 @@ class PrismWallpaperService : WallpaperService() {
             if (canPlayVideo()) {
                 val uri = currentUri ?: return
                 val vr = videoRenderer ?: ensureVideoRenderer().also {
+                    applyVideoTrim(it, uri)
                     it.setSource(uri, baseW, baseH, WallpaperBaker.resolvePrimaryBlurPx(project, baseW / 1080f))
                 }
                 vr.play()
@@ -719,6 +721,11 @@ class PrismWallpaperService : WallpaperService() {
                 // HardwareBuffers. O frame baked (cachedScene / bgBitmap) cobre a tela até o próximo play.
                 releaseVideoPipeline()
             }
+        }
+
+        private fun applyVideoTrim(vr: VideoWallpaperRenderer, uri: String) {
+            val t = project.videoTrims[WallpaperCarousel.imageKey(this@PrismWallpaperService, uri)] ?: VideoTrim()
+            vr.setTrim(t.startMs, t.endMs, t.loop)
         }
 
         private fun releaseVideoPipeline() {
@@ -946,6 +953,7 @@ class PrismWallpaperService : WallpaperService() {
                 }
                 if (video) {
                     videoAdaptiveColor = renderer.extractAdaptiveColor(bgBitmap)
+                    videoRenderer?.let { applyVideoTrim(it, uri) }
                     videoRenderer?.setSource(uri, baseW, baseH, WallpaperBaker.resolvePrimaryBlurPx(project, baseW / 1080f))
                 } else {
                     releaseVideoPipeline()
@@ -956,6 +964,7 @@ class PrismWallpaperService : WallpaperService() {
                 isVideoActive = video
                 if (video) {
                     depthMask = null
+                    videoRenderer?.let { applyVideoTrim(it, uri) }
                     videoRenderer?.setSource(uri, baseW, baseH, WallpaperBaker.resolvePrimaryBlurPx(project, baseW / 1080f))
                 } else {
                     releaseVideoPipeline()
