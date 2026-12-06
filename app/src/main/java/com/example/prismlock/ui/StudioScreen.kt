@@ -106,6 +106,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -329,6 +332,21 @@ fun StudioScreen(
     var tab by remember(project.id) { mutableStateOf(StudioTab.LAYERS) }
     var activeContextPanel by remember(project.id) { mutableStateOf<ProjectContextPanel?>(null) }
     var sheetExpanded by remember(project.id) { mutableStateOf(true) }
+    var fullView by remember(project.id) { mutableStateOf(false) }
+    var fullViewHint by remember(project.id) { mutableIntStateOf(0) }
+    androidx.activity.compose.BackHandler(enabled = fullView) { fullView = false }
+    val hostView = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(fullView) {
+        val window = (hostView.context as? android.app.Activity)?.window
+        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, hostView) }
+        if (fullView && controller != null) {
+            controller.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (fullView) controller?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
     val globalsMap = remember(project.globals) { project.globalsMap() }
     var multiIdsRaw by remember(project.id) { mutableStateOf(emptySet<String>()) }
     val multiIds = remember(multiIdsRaw, project.layers) {
@@ -412,7 +430,7 @@ fun StudioScreen(
                 InteractiveLockPreview(
                     renderer = renderer,
                     project = project,
-                    selectedId = selectedId,
+                    selectedId = if (fullView) null else selectedId,
                     bgBitmap = bgBitmap,
                     depthBitmap = depthBitmap,
                     activePreviewUri = activePreviewUri,
@@ -435,7 +453,7 @@ fun StudioScreen(
             InteractiveLockPreview(
                 renderer = renderer,
                 project = project,
-                selectedId = selectedId,
+                selectedId = if (fullView) null else selectedId,
                 bgBitmap = bgBitmap,
                 depthBitmap = depthBitmap,
                 activePreviewUri = activePreviewUri,
@@ -458,8 +476,12 @@ fun StudioScreen(
             )
         }
 
+        if (fullView) {
+            FullViewOverlay(hintKey = fullViewHint, onTap = { fullViewHint++ }, onExit = { fullView = false })
+        }
+
         // Floating monochrome TopBar with subtle dark gradient scrim
-        Box(
+        if (!fullView) Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
@@ -578,6 +600,20 @@ fun StudioScreen(
                     }
 
                     IconButton(
+                        onClick = { fullView = true },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .frostedChrome(shape = CircleShape, elevation = 8.dp)
+                    ) {
+                        Icon(
+                            MIcons.Rounded.Fullscreen,
+                            contentDescription = "Visualização completa",
+                            tint = PrismColors.PureWhite,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    IconButton(
                         onClick = { sheetExpanded = !sheetExpanded },
                         modifier = Modifier
                             .size(40.dp)
@@ -662,7 +698,7 @@ fun StudioScreen(
 
         // Bottom Frosted Monochrome Inspector Sheet
         AnimatedVisibility(
-            visible = sheetExpanded,
+            visible = sheetExpanded && !fullView,
             enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
             modifier = Modifier
@@ -1068,3 +1104,46 @@ fun StudioScreen(
     }
 }
 
+
+/** Camada por cima do preview na visualização completa: bloqueia edição e mostra como sair. */
+@Composable
+private fun FullViewOverlay(hintKey: Int, onTap: () -> Unit, onExit: () -> Unit) {
+    var showHint by remember { mutableStateOf(true) }
+    LaunchedEffect(hintKey) {
+        showHint = true
+        kotlinx.coroutines.delay(2600)
+        showHint = false
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                androidx.compose.foundation.gestures.detectTapGestures(
+                    onTap = { onTap() },
+                    onDoubleTap = { onExit() }
+                )
+            }
+    ) {
+        AnimatedVisibility(
+            visible = showHint,
+            enter = fadeIn(PrismMotion.fastTween()),
+            exit = fadeOut(PrismMotion.baseTween()),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 28.dp)
+        ) {
+            Row(
+                Modifier
+                    .frostedChrome(shape = RoundedCornerShape(22.dp), elevation = 10.dp)
+                    .clickable(onClick = onExit)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(MIcons.Rounded.FullscreenExit, null, tint = PrismColors.PureWhite, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Sair · ou toque duas vezes", color = PrismColors.PureWhite, fontSize = 12.sp)
+            }
+        }
+    }
+}

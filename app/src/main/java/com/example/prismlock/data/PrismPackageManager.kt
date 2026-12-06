@@ -48,6 +48,16 @@ data class PrismBundleManifest(
     val layerImageMap: Map<String, String> = emptyMap()
 )
 
+data class BackupResult(val written: Int, val failed: List<String>)
+
+@Serializable
+data class BackupEntry(val file: String, val title: String = "", val isWidget: Boolean = false)
+
+@Serializable
+data class BackupManifest(val version: Int = 1, val createdAt: Long = 0L, val entries: List<BackupEntry> = emptyList())
+
+private const val BACKUP_MANIFEST = "prism_backup.json"
+
 object PrismPackageManager {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -208,6 +218,87 @@ object PrismPackageManager {
             } ?: error("Cannot open export stream")
             true
         }.getOrDefault(false)
+    }
+
+    /**
+     * Backup completo: cada view e widget vira um .prism completo (mídia, fontes, ativos) dentro de
+     * um único arquivo. Restaurar reaproveita o importador de pacotes, então nada fica de fora.
+     */
+    suspend fun exportBackup(ctx: Context, projects: List<Project>, outputUri: Uri): BackupResult = withContext(Dispatchers.IO) {
+        val workDir = File(ctx.cacheDir, "backup_export").apply { deleteRecursively(); mkdirs() }
+        val failed = ArrayList<String>()
+        val entries = ArrayList<BackupEntry>(projects.size)
+        try {
+            val out = ctx.contentResolver.openOutputStream(outputUri) ?: return@withContext BackupResult(0, projects.map { it.title })
+            out.use { rawOut ->
+                ZipOutputStream(rawOut).use { zip ->
+                    // Cada .prism já vem comprimido: guardar sem recomprimir economiza CPU e bateria.
+                    zip.setLevel(Deflater.NO_COMPRESSION)
+                    projects.forEachIndexed { idx, project ->
+                        val suffix = if (project.isWidget) ".widget.prism" else ".prism"
+                        val name = "%03d_%s%s".format(idx, sanitizeArchiveFileName(project.title), suffix)
+                        val tmp = File(workDir, name)
+                        val ok = exportPackage(ctx, project, Uri.fromFile(tmp)) && tmp.length() > 0
+                        if (ok) {
+                            zip.putNextEntry(ZipEntry("projects/$name"))
+                            tmp.inputStream().use { it.copyTo(zip) }
+                            zip.closeEntry()
+                            entries += BackupEntry(file = "projects/$name", title = project.title, isWidget = project.isWidget)
+                        } else {
+                            failed += project.title
+                        }
+                        tmp.delete()
+                    }
+                    zip.putNextEntry(ZipEntry(BACKUP_MANIFEST))
+                    val manifest = BackupManifest(version = 1, createdAt = System.currentTimeMillis(), entries = entries)
+                    zip.write(json.encodeToString(BackupManifest.serializer(), manifest).toByteArray(Charsets.UTF_8))
+                    zip.closeEntry()
+                    zip.finish()
+                }
+            }
+            BackupResult(entries.size, failed)
+        } catch (e: java.io.IOException) {
+            android.util.Log.w("PrismPackage", "Backup falhou", e)
+            BackupResult(0, projects.map { it.title })
+        } finally {
+            workDir.deleteRecursively()
+        }
+    }
+
+    /** Lê um backup completo e devolve os projetos prontos para salvar (ids novos, ativos extraídos). */
+    suspend fun readBackup(ctx: Context, uri: Uri): List<Project>? = withContext(Dispatchers.IO) {
+        val workDir = File(ctx.cacheDir, "backup_restore").apply { deleteRecursively(); mkdirs() }
+        try {
+            val input = ctx.contentResolver.openInputStream(uri) ?: return@withContext null
+            val restored = ArrayList<Project>()
+            var sawManifest = false
+            ZipInputStream(BufferedInputStream(input, 64 * 1024)).use { zis ->
+                var entry: ZipEntry? = zis.nextEntry
+                while (entry != null) {
+                    val rel = entry.name.replace('\\', '/').trimStart('/')
+                    if (!entry.isDirectory && rel.split('/').none { it == ".." }) {
+                        if (rel == BACKUP_MANIFEST) {
+                            sawManifest = true
+                        } else if (rel.startsWith("projects/") && rel.endsWith(".prism", ignoreCase = true)) {
+                            val fileName = File(rel).name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                            val tmp = File(workDir, fileName)
+                            if (copyBoundedToFile(zis, tmp, 1024L * 1024 * 1024)) {
+                                importFromDocument(ctx, Uri.fromFile(tmp))?.let { restored += it }
+                            }
+                            tmp.delete()
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+            if (!sawManifest && restored.isEmpty()) null else restored
+        } catch (e: java.io.IOException) {
+            android.util.Log.w("PrismPackage", "Restauração falhou", e)
+            null
+        } finally {
+            workDir.deleteRecursively()
+        }
     }
 
     suspend fun importFromDocument(ctx: Context, uri: Uri): Project? = withContext(Dispatchers.IO) {

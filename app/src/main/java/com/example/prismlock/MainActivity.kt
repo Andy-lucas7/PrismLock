@@ -31,6 +31,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SnackbarHost
@@ -713,6 +716,56 @@ private fun PrismApp() {
         }
     }
 
+    var pendingRestore by remember { mutableStateOf<List<Project>?>(null) }
+    suspend fun finishRestore(items: List<Project>) {
+        for (p in items) {
+            if (p.isWidget) ProjectStore.upsertWidget(ctx, p) else ProjectStore.upsertTheme(ctx, p)
+        }
+        FontManager.prewarm(ctx)
+        reloadFonts()
+        val views = items.count { !it.isWidget }
+        val widgetsN = items.size - views
+        snackbar.showSnackbar("Backup restaurado: $views ${if (views == 1) "view" else "views"} e $widgetsN ${if (widgetsN == 1) "widget" else "widgets"}")
+    }
+    var backupRunning by remember { mutableStateOf(false) }
+    val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) {
+            scope.launch {
+                backupRunning = true
+                val all = themes + widgets
+                val res = try {
+                    PrismPackageManager.exportBackup(ctx, all, uri)
+                } finally {
+                    backupRunning = false
+                }
+                snackbar.showSnackbar(
+                    when {
+                        res.written == 0 -> "Não foi possível criar o backup"
+                        res.failed.isEmpty() -> "Backup completo salvo: ${res.written} itens"
+                        else -> "Backup salvo com ${res.written} itens. Falharam: ${res.failed.take(3).joinToString()}"
+                    }
+                )
+            }
+        }
+    }
+    val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                backupRunning = true
+                val items = try {
+                    PrismPackageManager.readBackup(ctx, uri)
+                } finally {
+                    backupRunning = false
+                }
+                when {
+                    items == null -> snackbar.showSnackbar("Este arquivo não é um backup do PrismLock")
+                    items.isEmpty() -> snackbar.showSnackbar("O backup está vazio")
+                    else -> pendingRestore = items
+                }
+            }
+        }
+    }
+
     val exportThemePicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) {
             scope.launch {
@@ -857,6 +910,11 @@ private fun PrismApp() {
                     },
                     onImportTheme = { importThemePicker.launch(arrayOf("*/*")) },
                     onImportFolderTheme = { importFolderThemePicker.launch(null) },
+                    onBackupAll = {
+                        val stamp = java.time.LocalDate.now().toString()
+                        backupPicker.launch("PrismLock_backup_$stamp.prismbackup")
+                    },
+                    onRestoreBackup = { restorePicker.launch(arrayOf("*/*")) },
                     onEditTheme = { openStudio(it) },
                     onEditWidget = { openStudio(it) },
                     onApplyTheme = { applyAndBake(it, forcePicker = false) },
@@ -1072,6 +1130,55 @@ private fun PrismApp() {
                     }) { Text("Importar sem ações") }
                 }
             )
+        }
+
+        pendingRestore?.let { items ->
+            val withExternal = remember(items) { items.count { it.externalTouchLayers().isNotEmpty() } }
+            val views = items.count { !it.isWidget }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { pendingRestore = null },
+                title = { Text("Restaurar backup?") },
+                text = {
+                    Text(
+                        "Vão entrar $views ${if (views == 1) "view" else "views"} e ${items.size - views} " +
+                            "${if (items.size - views == 1) "widget" else "widgets"} como itens novos; nada do que já existe é apagado." +
+                            if (withExternal > 0) "\n\n$withExternal ${if (withExternal == 1) "item tem" else "itens têm"} toques que abrem apps ou links. " +
+                                "Só mantenha se o backup é seu ou de alguém de confiança." else ""
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        pendingRestore = null
+                        scope.launch { finishRestore(items) }
+                    }) { Text(if (withExternal > 0) "Restaurar com ações" else "Restaurar") }
+                },
+                dismissButton = {
+                    if (withExternal > 0) {
+                        androidx.compose.material3.TextButton(onClick = {
+                            pendingRestore = null
+                            scope.launch { finishRestore(items.map { it.withoutExternalTouchActions() }) }
+                        }) { Text("Restaurar sem ações") }
+                    } else {
+                        androidx.compose.material3.TextButton(onClick = { pendingRestore = null }) { Text("Cancelar") }
+                    }
+                }
+            )
+        }
+
+        if (backupRunning) {
+            Dialog(onDismissRequest = {}) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xEC141418))
+                        .padding(horizontal = 22.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Text("Processando backup…", color = Color.White)
+                }
+            }
         }
 
         if (isBaking) {
