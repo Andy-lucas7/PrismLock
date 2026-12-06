@@ -76,6 +76,8 @@ import com.example.prismlock.model.LayerNode
 import com.example.prismlock.model.LayerType
 import com.example.prismlock.model.Project
 import com.example.prismlock.model.copyDeep
+import com.example.prismlock.model.externalTouchLayers
+import com.example.prismlock.model.withoutExternalTouchActions
 import com.example.prismlock.model.find
 import com.example.prismlock.model.mapNode
 import com.example.prismlock.ui.PrismColors
@@ -659,6 +661,19 @@ private fun PrismApp() {
         }
     }
 
+    var pendingImport by remember { mutableStateOf<Project?>(null) }
+    suspend fun finishImport(imported: Project) {
+        if (imported.isWidget) {
+            ProjectStore.upsertWidget(ctx, imported)
+            focusThemeId = imported.id
+            snackbar.showSnackbar("Widget \"${imported.title}\" importado")
+        } else {
+            ProjectStore.upsertTheme(ctx, imported)
+            focusThemeId = imported.id
+            snackbar.showSnackbar("View \"${imported.title}\" importada")
+        }
+    }
+
     val importThemePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -666,14 +681,10 @@ private fun PrismApp() {
                 if (imported != null) {
                     FontManager.prewarm(ctx)
                     reloadFonts()
-                    if (imported.isWidget) {
-                        ProjectStore.upsertWidget(ctx, imported)
-                        focusThemeId = imported.id
-                        snackbar.showSnackbar("Widget \"${imported.title}\" importado")
+                    if (imported.externalTouchLayers().isNotEmpty()) {
+                        pendingImport = imported
                     } else {
-                        ProjectStore.upsertTheme(ctx, imported)
-                        focusThemeId = imported.id
-                        snackbar.showSnackbar("Tema \"${imported.title}\" importado")
+                        finishImport(imported)
                     }
                 } else {
                     snackbar.showSnackbar("Pacote .prism / .zip inválido")
@@ -689,14 +700,10 @@ private fun PrismApp() {
                 if (imported != null) {
                     FontManager.prewarm(ctx)
                     reloadFonts()
-                    if (imported.isWidget) {
-                        ProjectStore.upsertWidget(ctx, imported)
-                        focusThemeId = imported.id
-                        snackbar.showSnackbar("Widget \"${imported.title}\" importado da pasta")
+                    if (imported.externalTouchLayers().isNotEmpty()) {
+                        pendingImport = imported
                     } else {
-                        ProjectStore.upsertTheme(ctx, imported)
-                        focusThemeId = imported.id
-                        snackbar.showSnackbar("Pasta \"${imported.title}\" importada")
+                        finishImport(imported)
                     }
                 } else {
                     snackbar.showSnackbar("Pasta sem theme.json ou widget.json válido")
@@ -1036,6 +1043,35 @@ private fun PrismApp() {
                 .align(Alignment.TopCenter)
                 .padding(top = 72.dp, start = 16.dp, end = 16.dp)
         )
+
+        pendingImport?.let { pkg ->
+            val external = remember(pkg) { pkg.externalTouchLayers() }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { pendingImport = null },
+                title = { Text("Este pacote abre apps ou links") },
+                text = {
+                    Text(
+                        "\"${pkg.title}\" tem ${external.size} ${if (external.size == 1) "camada que abre" else "camadas que abrem"} " +
+                            "outro app ou link ao ser tocada:\n" +
+                            external.take(6).joinToString("\n") { "• ${it.name}: ${com.example.prismlock.engine.TouchActionExecutor.describe(it.touch)}" } +
+                            (if (external.size > 6) "\n…" else "") +
+                            "\n\nSó mantenha se você confia em quem criou o pacote."
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        pendingImport = null
+                        scope.launch { finishImport(pkg) }
+                    }) { Text("Manter ações") }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        pendingImport = null
+                        scope.launch { finishImport(pkg.withoutExternalTouchActions()) }
+                    }) { Text("Importar sem ações") }
+                }
+            )
+        }
 
         if (isBaking) {
             Box(

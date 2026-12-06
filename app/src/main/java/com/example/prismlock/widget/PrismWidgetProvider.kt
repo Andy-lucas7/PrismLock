@@ -57,6 +57,11 @@ class PrismWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
     }
 
+    override fun onDisabled(context: Context) {
+        cancelMinuteTick(context.applicationContext)
+        super.onDisabled(context)
+    }
+
     private fun updateIdsAsync(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         if (appWidgetIds.isEmpty()) return
         val pending = goAsync()
@@ -73,6 +78,12 @@ class PrismWidgetProvider : AppWidgetProvider() {
     companion object {
         const val ACTION_WIDGET_TAP = "com.example.prismlock.ACTION_WIDGET_TAP"
         const val ACTION_WIDGET_REFRESH = "com.example.prismlock.ACTION_WIDGET_REFRESH"
+        /** Tique por minuto quando o PrismLock não é o papel de parede (aí o serviço já atualiza). */
+        const val ACTION_WIDGET_TICK = "com.example.prismlock.ACTION_WIDGET_TICK"
+        private const val TICK_REQUEST_CODE = 702
+        private val CLOCK_TOKENS = Regex(
+            "df\\(|tf\\(|\\{(HH|H|hh|h|mm|m|ss|s|a|EEE|EEEE|dd|d|MM|MMM|MMMM|yyyy|yy|dayprog)[^}]*}|\\{=",
+        )
         const val EXTRA_NODE_ID = "com.example.prismlock.EXTRA_NODE_ID"
         private const val MIN_TARGET_DP = 40f
         private val lastWidgetRenderSig = java.util.concurrent.ConcurrentHashMap<Int, String>()
@@ -86,6 +97,11 @@ class PrismWidgetProvider : AppWidgetProvider() {
             CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
                 try {
                     when (intent.action) {
+                        ACTION_WIDGET_TICK -> {
+                            val mgr = AppWidgetManager.getInstance(appCtx)
+                            val ids = mgr.getAppWidgetIds(ComponentName(appCtx, PrismWidgetProvider::class.java))
+                            if (ids.isNotEmpty()) renderAndPushWidgets(appCtx, mgr, ids) else cancelMinuteTick(appCtx)
+                        }
                         ACTION_WIDGET_REFRESH -> {
                             lastWidgetRenderSig.clear()
                             val mgr = AppWidgetManager.getInstance(appCtx)
@@ -177,6 +193,41 @@ class PrismWidgetProvider : AppWidgetProvider() {
                 out.add(HitTarget(node.id, left, top, w, h))
             }
             return out
+        }
+
+        private fun Project.dependsOnClock(): Boolean = layers.flatten().any { (n, _) ->
+            !n.hidden && listOf(n.text, n.value, n.visibilityExpr, n.fxColor, n.fxOpacity, n.fxRotation,
+                n.fxScale, n.fxOffsetX, n.fxOffsetY, n.fxSize, n.fxAsset).any { it.isNotBlank() && CLOCK_TOKENS.containsMatchIn(it) }
+        }
+
+        private fun tickIntent(ctx: Context): PendingIntent = PendingIntent.getBroadcast(
+            ctx,
+            TICK_REQUEST_CODE,
+            Intent(ctx, PrismWidgetActionReceiver::class.java).setAction(ACTION_WIDGET_TICK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        private fun cancelMinuteTick(ctx: Context) {
+            runCatching { ctx.getSystemService(android.app.AlarmManager::class.java)?.cancel(tickIntent(ctx)) }
+        }
+
+        /**
+         * Alarme NÃO-wakeup na virada do próximo minuto (janela de 5 s, sem permissão de alarme exato):
+         * com a tela apagada ele só dispara ao acordar, então não gasta bateria no bolso. Só existe se o
+         * widget mostra hora/data e o wallpaper ativo não é o PrismLock (que já atualiza no TIME_TICK).
+         */
+        private fun scheduleMinuteTick(ctx: Context, widget: Project) {
+            val ourWallpaper = runCatching {
+                android.app.WallpaperManager.getInstance(ctx).wallpaperInfo?.packageName == ctx.packageName
+            }.getOrDefault(false)
+            if (ourWallpaper || !widget.dependsOnClock()) {
+                cancelMinuteTick(ctx)
+                return
+            }
+            val am = ctx.getSystemService(android.app.AlarmManager::class.java) ?: return
+            val now = System.currentTimeMillis()
+            val nextMinute = (now / 60_000L + 1L) * 60_000L + 200L
+            runCatching { am.setWindow(android.app.AlarmManager.RTC, nextMinute, 5_000L, tickIntent(ctx)) }
         }
 
         fun hasPinnedWidgets(ctx: Context): Boolean {
@@ -371,6 +422,7 @@ class PrismWidgetProvider : AppWidgetProvider() {
                 }
             } finally {
                 renderer.release()
+                scheduleMinuteTick(ctx, widget)
             }
         }
     }

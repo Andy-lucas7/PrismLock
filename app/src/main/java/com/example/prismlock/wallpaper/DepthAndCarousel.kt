@@ -20,6 +20,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.LruCache
 import com.example.prismlock.data.ProjectStore
+import com.example.prismlock.data.runLogging
 import com.example.prismlock.engine.WallpaperBaker
 import com.example.prismlock.model.Project
 import com.google.mlkit.vision.common.InputImage
@@ -315,7 +316,7 @@ object WallpaperCarousel {
         if (uriStr.isNullOrBlank()) return false
         videoCache[uriStr]?.let { return it }
         val uri = Uri.parse(uriStr)
-        val mime = if (uri.scheme == "file") null else runCatching { ctx.contentResolver.getType(uri) }.getOrNull()
+        val mime = if (uri.scheme == "file") null else runLogging("PrismDepth") { ctx.contentResolver.getType(uri) }
         val isVid = when {
             mime != null -> mime.startsWith("video/")
             else -> {

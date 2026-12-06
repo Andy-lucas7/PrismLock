@@ -111,7 +111,7 @@ object ProjectStore {
         val f = runtimeGlobalsFile(ctx, p.id)
         if (!f.exists()) return p
         val map = synchronized(ipcLock) {
-            runCatching { json.decodeFromString(globalsMapSerializer, f.readText()) }.getOrNull()
+            runLogging("PrismStore") { json.decodeFromString(globalsMapSerializer, f.readText()) }
         } ?: return p
         if (map.isEmpty()) return p
         var changed = false
@@ -126,10 +126,10 @@ object ProjectStore {
     }
 
     private fun decodeProject(raw: String): Project? =
-        runCatching { json.decodeFromString(Project.serializer(), raw).migrated().refreshedStarter() }.getOrNull()
+        runLogging("PrismStore") { json.decodeFromString(Project.serializer(), raw).migrated().refreshedStarter() }
 
     private fun decodeProjectList(raw: String): List<Project>? =
-        runCatching { json.decodeFromString(listSerializer, raw).map { it.migrated().refreshedStarter() } }.getOrNull()
+        runLogging("PrismStore") { json.decodeFromString(listSerializer, raw).map { it.migrated().refreshedStarter() } }
 
     /**
      * Starters bundled by older versions (legacy id → original title, replacement starter id). A saved copy
@@ -220,7 +220,7 @@ object ProjectStore {
     fun readWeatherIpc(ctx: Context): WeatherIpcState? = synchronized(ipcLock) {
         val f = weatherFile(ctx)
         if (!f.exists()) return@synchronized null
-        runCatching { json.decodeFromString(WeatherIpcState.serializer(), f.readText()) }.getOrNull()
+        runLogging("PrismStore") { json.decodeFromString(WeatherIpcState.serializer(), f.readText()) }
     }
 
     fun writeWeatherIpc(ctx: Context, state: WeatherIpcState) {
@@ -264,14 +264,14 @@ object ProjectStore {
     private fun readCarouselIpc(ctx: Context): CarouselIpcState? = synchronized(ipcLock) {
         val f = carouselFile(ctx)
         if (!f.exists()) return@synchronized null
-        runCatching { json.decodeFromString(CarouselIpcState.serializer(), f.readText()) }.getOrNull()
+        runLogging("PrismStore") { json.decodeFromString(CarouselIpcState.serializer(), f.readText()) }
     }
 
     private fun updateCarouselIpc(ctx: Context, transform: (CarouselIpcState) -> CarouselIpcState) {
         synchronized(ipcLock) {
             val f = carouselFile(ctx)
             val cur = if (f.exists()) {
-                runCatching { json.decodeFromString(CarouselIpcState.serializer(), f.readText()) }.getOrNull()
+                runLogging("PrismStore") { json.decodeFromString(CarouselIpcState.serializer(), f.readText()) }
             } else null
             val next = transform(cur ?: CarouselIpcState())
             writeAtomicText(f, json.encodeToString(CarouselIpcState.serializer(), next))
@@ -282,7 +282,7 @@ object ProjectStore {
         val f = activeProjectFile(ctx)
         if (f.exists()) {
             val disk = synchronized(ipcLock) {
-                runCatching { decodeProject(f.readText()) }.getOrNull()
+                runLogging("PrismStore") { decodeProject(f.readText()) }
             }
             if (disk != null) return applyRuntimeGlobals(ctx, disk)
         }
@@ -483,7 +483,7 @@ object ProjectStore {
         val f = activeWidgetFile(ctx)
         if (f.exists()) {
             val disk = synchronized(ipcLock) {
-                runCatching { decodeProject(f.readText()) }.getOrNull()?.copy(isWidget = true)
+                runLogging("PrismStore") { decodeProject(f.readText()) }?.copy(isWidget = true)
             }
             if (disk != null) return applyRuntimeGlobals(ctx, disk)
         }
@@ -735,4 +735,17 @@ fun CoroutineScope.launchSafe(block: suspend CoroutineScope.() -> Unit) = launch
     } catch (e: Throwable) {
         android.util.Log.w("PrismLaunchSafe", "coroutine failed", e)
     }
+}
+
+/**
+ * Igual a `runLogging("PrismStore") { }`, mas registra a falha no logcat: erros de I/O, decode e bake
+ * deixam rastro em vez de sumirem em silêncio. Relança cancelamento de corrotina.
+ */
+inline fun <T> runLogging(tag: String, block: () -> T): T? = try {
+    block()
+} catch (e: kotlinx.coroutines.CancellationException) {
+    throw e
+} catch (e: Throwable) {
+    try { android.util.Log.w(tag, e.message ?: e.javaClass.simpleName, e) } catch (_: Throwable) {}
+    null
 }
