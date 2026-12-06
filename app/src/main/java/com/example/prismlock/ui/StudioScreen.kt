@@ -107,6 +107,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.runtime.LaunchedEffect
@@ -1118,7 +1119,7 @@ private fun FullViewOverlay(hintKey: Int, onTap: () -> Unit, onExit: () -> Unit)
         Modifier
             .fillMaxSize()
             .pointerInput(Unit) {
-                androidx.compose.foundation.gestures.detectTapGestures(
+                detectTapGestures(
                     onTap = { onTap() },
                     onDoubleTap = { onExit() }
                 )

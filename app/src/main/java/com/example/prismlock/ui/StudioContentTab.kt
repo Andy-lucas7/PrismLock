@@ -249,12 +249,14 @@ internal fun ContentTab(
                     onClick = { showFormulaDialog = true }
                 )
                 if (showFormulaDialog) {
-                    FocusedInputDialog(
-                        title = "Fórmula de Texto (\$...\$)",
+                    FxExpressionDialog(
+                        title = "Texto da camada",
                         initialValue = node.text,
                         placeholder = "\$df(HH)\$:\$df(mm)\$",
-                        exampleHint = "Ex: \$df(HH)\$:\$df(mm)\$ · \$if(bi(level) < 20, \"Bateria Baixa\", \"Normal\")\$ · {HH}:{mm}",
-                        singleLine = false,
+                        exampleHint = "Texto livre com blocos \$...\$ e tags {HH}. Abra o Dicionário para ver todas as funções.",
+                        env = env,
+                        globals = globalsMap,
+                        projectGlobals = project.globals,
                         onDismiss = { showFormulaDialog = false },
                         onConfirm = { v ->
                             update { it.copy(text = v) }
