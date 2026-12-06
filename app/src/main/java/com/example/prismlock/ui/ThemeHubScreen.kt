@@ -443,7 +443,7 @@ fun ThemeHubScreen(
         val pending = ArrayList<Pair<Int, Project>>()
         windowList.forEachIndexed { idx, theme ->
             val wW = if (theme.isWidget) 420 else cardRenderW
-            val wH = if (theme.isWidget) (wW / theme.widgetAspect.coerceIn(0.6f, 4.5f)).roundToInt().coerceAtLeast(120) else cardRenderH
+            val wH = if (theme.isWidget) (wW / theme.widgetAspect.coerceIn(com.example.prismlock.model.WIDGET_ASPECT_MIN, com.example.prismlock.model.WIDGET_ASPECT_MAX)).roundToInt().coerceAtLeast(120) else cardRenderH
             val sig = "${theme.id}|${theme.hashCode()}|${wW}x${wH}"
             val cached = HubPreviewCache.get(theme.id)
             if (cached != null && cached.signature == sig && !cached.preview.isRecycled) {
@@ -465,7 +465,7 @@ fun ThemeHubScreen(
         try {
             for ((_, theme) in pending) {
                 val wW = if (theme.isWidget) 420 else cardRenderW
-                val wH = if (theme.isWidget) (wW / theme.widgetAspect.coerceIn(0.6f, 4.5f)).roundToInt().coerceAtLeast(120) else cardRenderH
+                val wH = if (theme.isWidget) (wW / theme.widgetAspect.coerceIn(com.example.prismlock.model.WIDGET_ASPECT_MIN, com.example.prismlock.model.WIDGET_ASPECT_MAX)).roundToInt().coerceAtLeast(120) else cardRenderH
                 val sig = "${theme.id}|${theme.hashCode()}|${wW}x${wH}"
                 // Resolve the card's image once: the disk key and the render below must use the same one,
                 // so a carousel advance or replaced file invalidates the cached card.

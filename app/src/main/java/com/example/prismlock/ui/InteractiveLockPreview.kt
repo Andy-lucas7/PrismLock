@@ -216,7 +216,18 @@ fun InteractiveLockPreview(
             renderer.clearLiveVideoMode()
             onDispose { }
         } else {
-            val vr = VideoWallpaperRenderer(ctx) {
+            val vr = VideoWallpaperRenderer(
+                context = ctx,
+                onPlaybackError = { _, _ ->
+                    mainHandler.post {
+                        android.widget.Toast.makeText(
+                            ctx,
+                            "Este vídeo não toca neste aparelho. A tela vai usar o primeiro quadro.",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            ) {
                 mainHandler.post { videoFrameTick++ }
             }
             previewVideoRenderer = vr

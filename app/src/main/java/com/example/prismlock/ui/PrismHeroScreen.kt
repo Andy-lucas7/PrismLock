@@ -321,6 +321,14 @@ fun PrismHeroScreen(
         }
     }
 
+    fun skipIntro() {
+        if (!introSettledNotified) {
+            introSettledNotified = true
+            onIntroSettled()
+        }
+        scope.launch { timeline.snapTo(1f) }
+    }
+
     fun launchPortal() {
         if (isEntering) return
         isEntering = true
@@ -361,7 +369,15 @@ fun PrismHeroScreen(
             // still receives its own events.
             .pointerInput(Unit) {
                 awaitPointerEventScope {
-                    while (true) awaitPointerEvent()
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        // Toque em qualquer ponto durante a abertura pula direto para o final (CTA visível).
+                        if (event.type == androidx.compose.ui.input.pointer.PointerEventType.Press &&
+                            !isEntering && timeline.value < 1f
+                        ) {
+                            skipIntro()
+                        }
+                    }
                 }
             }
             .graphicsLayer {

@@ -485,7 +485,7 @@ object PrismPackageManager {
             bundleManifest?.isWidget == true ||
             bundleManifest?.packageType.equals("WIDGET", ignoreCase = true) ||
             baseProject.isWidget
-        val resolvedAspect = (bundleManifest?.widgetAspect?.takeIf { it > 0f } ?: baseProject.widgetAspect).coerceIn(0.6f, 4.5f)
+        val resolvedAspect = (bundleManifest?.widgetAspect?.takeIf { it > 0f } ?: baseProject.widgetAspect).coerceIn(com.example.prismlock.model.WIDGET_ASPECT_MIN, com.example.prismlock.model.WIDGET_ASPECT_MAX)
 
         val remappedLayers = baseProject.layers.map { node ->
             remapImportedLayer(

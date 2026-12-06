@@ -109,6 +109,21 @@ class PrismWidgetProvider : AppWidgetProvider() {
                                     env = env,
                                     now = LocalDateTime.now(),
                                     onMutateProject = { updated -> mutated = updated },
+                                    onNextWallpaper = {
+                                        val ours = runCatching {
+                                            android.app.WallpaperManager.getInstance(appCtx).wallpaperInfo?.packageName == appCtx.packageName
+                                        }.getOrDefault(false)
+                                        if (ours) {
+                                            appCtx.sendBroadcast(
+                                                Intent(com.example.prismlock.wallpaper.PrismWallpaperService.ACTION_NEXT_WALLPAPER)
+                                                    .setPackage(appCtx.packageName)
+                                            )
+                                        } else {
+                                            Handler(Looper.getMainLooper()).post {
+                                                Toast.makeText(appCtx, "Defina o PrismLock como papel de parede para trocar o fundo", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    },
                                     onFeedback = { msg ->
                                         Handler(Looper.getMainLooper()).post {
                                             Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()

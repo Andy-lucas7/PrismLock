@@ -334,7 +334,7 @@ private fun PrismApp() {
             val uri = previewUri ?: WallpaperCarousel.currentUri(ctx, editingProject, advance = false)
             if (uri != null && previewUri != uri) previewUri = uri
             val wW = fullW.coerceAtMost(720)
-            val bmp = PrismWidgetProvider.resolveReferenceBg(ctx, editingProject, wW, (wW / editingProject.widgetAspect.coerceIn(0.6f, 4.5f)).roundToInt().coerceAtLeast(200))
+            val bmp = PrismWidgetProvider.resolveReferenceBg(ctx, editingProject, wW, (wW / editingProject.widgetAspect.coerceIn(com.example.prismlock.model.WIDGET_ASPECT_MIN, com.example.prismlock.model.WIDGET_ASPECT_MAX)).roundToInt().coerceAtLeast(200))
             rawBgBitmap = bmp
             rawDepthBitmap = null
         } else {
