@@ -671,16 +671,9 @@ class LiquidGlassRenderer {
         val maxShift = if (motion.enabled && !project.isWidget) motion.maxShiftPx(screenW) else 0f
         val bgShiftX = motionNormX * maxShift * motion.backgroundDepth
         val bgShiftY = motionNormY * maxShift * motion.backgroundDepth
-        val bgOverscan = if (hasMotion) {
-            val pad = abs(maxShift * motion.backgroundDepth)
-            1f + (2.15f * pad) / minOf(screenW, screenH).coerceAtLeast(1).toFloat()
-        } else 1f
+        val bgOverscan = if (hasMotion) motion.coverScale(bgShiftX, bgShiftY, screenW, screenH) else 1f
         val subjShiftX = motionNormX * maxShift * motion.subjectDepth
         val subjShiftY = motionNormY * maxShift * motion.subjectDepth
-        val subjOverscan = if (hasMotion) {
-            val pad = abs(maxShift * motion.subjectDepth)
-            1f + (2.05f * pad) / minOf(screenW, screenH).coerceAtLeast(1).toFloat()
-        } else 1f
 
         @Suppress("DEPRECATION")
         canvas.getMatrix(rootMatrix)
@@ -737,7 +730,7 @@ class LiquidGlassRenderer {
                         if (hasMotion) {
                             canvas.save()
                             canvas.translate(screenW * 0.5f + subjShiftX, screenH * 0.5f + subjShiftY)
-                            canvas.scale(subjOverscan, subjOverscan)
+                            canvas.scale(bgOverscan, bgOverscan)
                             canvas.translate(-screenW * 0.5f, -screenH * 0.5f)
                             drawBitmapCenterCrop(canvas, depthMask, screenW, screenH, paint)
                             canvas.restore()
@@ -1347,14 +1340,7 @@ class LiquidGlassRenderer {
         val itemShiftY = motionNormY * maxShift * motion.itemsDepth
         val subjShiftX = motionNormX * maxShift * motion.subjectDepth
         val subjShiftY = motionNormY * maxShift * motion.subjectDepth
-        val bgOverscan = if (motion.enabled && !project.isWidget) {
-            val pad = abs(maxShift * motion.backgroundDepth).coerceAtLeast(0f)
-            1f + (2.15f * pad) / minOf(targetW, targetH).coerceAtLeast(1).toFloat()
-        } else 1f
-        val subjOverscan = if (motion.enabled && !project.isWidget) {
-            val pad = abs(maxShift * motion.subjectDepth).coerceAtLeast(0f)
-            1f + (2.05f * pad) / minOf(targetW, targetH).coerceAtLeast(1).toFloat()
-        } else 1f
+        val bgOverscan = if (hasMotion) motion.coverScale(bgShiftX, bgShiftY, targetW, targetH) else 1f
 
         val baseSharp = sharpBgBmp ?: sharpBg
         if (baseSharp != null && !baseSharp.isRecycled) {
@@ -1422,10 +1408,10 @@ class LiquidGlassRenderer {
             filterPaint.isAntiAlias = true
             filterPaint.isFilterBitmap = true
             filterPaint.alpha = ((depthNode?.opacity ?: 1f) * la * 255f).roundToInt().coerceIn(0, 255)
-            if (subjOverscan > 1.0005f || hasMotion) {
+            if (bgOverscan > 1.0005f || hasMotion) {
                 canvas.save()
                 canvas.translate(targetW * 0.5f + subjShiftX, targetH * 0.5f + subjShiftY)
-                canvas.scale(subjOverscan, subjOverscan)
+                canvas.scale(bgOverscan, bgOverscan)
                 canvas.translate(-targetW * 0.5f, -targetH * 0.5f)
                 canvas.drawBitmap(depthMask, null, dstRectF, filterPaint)
                 canvas.restore()
@@ -1471,13 +1457,11 @@ class LiquidGlassRenderer {
             val motion = project.motion
             if (motion.enabled && motion.homeScreen && !project.isWidget) {
                 val maxShift = motion.maxShiftPx(targetW)
-                val pad = abs(maxShift * motion.backgroundDepth)
-                val overscan = 1f + (2.15f * pad) / minOf(targetW, targetH).coerceAtLeast(1).toFloat()
+                val homeShiftX = motionNormX * maxShift * motion.backgroundDepth
+                val homeShiftY = motionNormY * maxShift * motion.backgroundDepth
+                val overscan = motion.coverScale(homeShiftX, homeShiftY, targetW, targetH)
                 canvas.save()
-                canvas.translate(
-                    targetW * 0.5f + motionNormX * maxShift * motion.backgroundDepth,
-                    targetH * 0.5f + motionNormY * maxShift * motion.backgroundDepth
-                )
+                canvas.translate(targetW * 0.5f + homeShiftX, targetH * 0.5f + homeShiftY)
                 canvas.scale(overscan, overscan)
                 canvas.translate(-targetW * 0.5f, -targetH * 0.5f)
                 canvas.drawBitmap(baseSharp, null, dstRectF, filterPaint)
