@@ -715,7 +715,7 @@ class LiquidGlassRenderer {
         var mainBounds: RectF? = null
 
         for (node in project.layers) {
-            if (node.parentId != null || node.id in nestedChildIds) continue
+            if (node.id in nestedChildIds) continue
             if (!drawnIds.add(node.id)) continue
             if (!isVisible(node, env, now, globals)) continue
             val isLockOnly = node.cond == Cond.LOCK_ONLY
@@ -1020,7 +1020,7 @@ class LiquidGlassRenderer {
 
             val nestedChildIds = project.layers.collectNestedChildIds()
             for (node in project.layers) {
-                if (node.parentId != null || node.id in nestedChildIds) continue
+                if (node.id in nestedChildIds) continue
                 if (!isVisible(node, env, now, globals) || node.type == LayerType.DEPTH) continue
                 val box = measureNode(node, u, env, now, globals, workPaint, workMat)
                 val eff = box.resolvedNode
@@ -1142,7 +1142,7 @@ class LiquidGlassRenderer {
         val frontNodes = ArrayList<LayerNode>(4)
         val seenIds = HashSet<String>(project.layers.size * 2)
         project.layers.forEachIndexed { idx, node ->
-            if (node.parentId != null || node.id in nestedChildIds) return@forEachIndexed
+            if (node.id in nestedChildIds) return@forEachIndexed
             if (!seenIds.add(node.id)) return@forEachIndexed
             if (node.type == LayerType.DEPTH) return@forEachIndexed
             if (!isVisible(node, env, now, globals)) return@forEachIndexed

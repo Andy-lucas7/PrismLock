@@ -649,8 +649,7 @@ object PrismPackageManager {
         bundleFontMap: Map<String, String>,
         extractedFonts: Map<String, String>,
         layerImageMap: Map<String, String>,
-        extractedLayerAssets: Map<String, File>,
-        newParentId: String? = null
+        extractedLayerAssets: Map<String, File>
     ): LayerNode {
         val newId = UUID.randomUUID().toString()
         val bundlePath = bundleFontMap[node.font]
@@ -680,11 +679,10 @@ object PrismPackageManager {
 
         return node.copy(
             id = newId,
-            parentId = newParentId,
             font = mappedFont,
             imageUri = remappedImageUri,
             children = node.children.map {
-                remapImportedLayer(it, bundleFontMap, extractedFonts, layerImageMap, extractedLayerAssets, newId)
+                remapImportedLayer(it, bundleFontMap, extractedFonts, layerImageMap, extractedLayerAssets)
             }
         )
     }

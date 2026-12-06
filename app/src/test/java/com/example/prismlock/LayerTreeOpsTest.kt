@@ -26,7 +26,7 @@ class LayerTreeOpsTest {
     private val a = LayerNode(id = "a", name = "A")
     private val b = LayerNode(id = "b", name = "B")
     private val c = LayerNode(id = "c", name = "C")
-    private val stack = LayerNode(id = "s", name = "S", type = LayerType.STACK, children = listOf(LayerNode(id = "k1", parentId = "s"), LayerNode(id = "k2", parentId = "s")))
+    private val stack = LayerNode(id = "s", name = "S", type = LayerType.STACK, children = listOf(LayerNode(id = "k1"), LayerNode(id = "k2")))
 
     @Test
     fun panelShowsFrontOnTopAndChildrenInLayoutOrder() {
@@ -52,10 +52,10 @@ class LayerTreeOpsTest {
         val layers = listOf(a, stack, b)
         val into = layers.relocate("a", "s", DropMode.INSIDE)
         assertEquals(listOf("k1", "k2", "a"), into.find("s")!!.children.map { it.id })
-        assertEquals("s", into.find("a")!!.parentId)
+        assertEquals("s", into.parentOf("a")?.id)
         val out = layers.relocate("k1", "b", DropMode.AFTER)
         assertEquals(listOf("a", "s", "b", "k1"), out.map { it.id })
-        assertNull(out.find("k1")!!.parentId)
+        assertNull(out.parentOf("k1"))
         // Pilha não entra dentro de si mesma.
         assertSame(layers, layers.relocate("s", "k1", DropMode.BEFORE))
         assertEquals(listOf("a", "s", "k1", "b"), layers.liftOutOfStack("k1").map { it.id })
@@ -74,11 +74,11 @@ class LayerTreeOpsTest {
         val g = grouped.find(sid)!!
         assertEquals(Dir.HORIZONTAL, g.dir)
         assertEquals(listOf("a", "b"), g.children.map { it.id })
-        assertTrue(g.children.all { it.parentId == sid })
+        assertTrue(g.children.all { grouped.parentOf(it.id)?.id == sid })
         val back = grouped.ungroupStack(sid, boxes)
         assertEquals(listOf("a", "b", "c"), back.map { it.id })
         assertEquals(0.15f, back.find("a")!!.x, 1e-4f)
-        assertTrue(back.all { it.parentId == null })
+        assertTrue(back.all { back.parentOf(it.id) == null })
     }
 
     @Test

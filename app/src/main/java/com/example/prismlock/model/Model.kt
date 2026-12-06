@@ -158,7 +158,6 @@ data class LayerNode(
     val imageUri: String = "",
     val dir: Dir = Dir.VERTICAL,
     val spacing: Float = 12f,
-    val parentId: String? = null,
     val children: List<LayerNode> = emptyList(),
     val touch: TouchAction = TouchAction(),
     val visibilityExpr: String = "",
@@ -305,14 +304,11 @@ data class Project(
     }
 }
 
-fun LayerNode.copyDeep(newParentId: String? = null): LayerNode {
-    val newId = UUID.randomUUID().toString()
-    return copy(
-        id = newId,
-        parentId = newParentId,
-        children = children.map { it.copyDeep(newParentId = newId) }
-    )
-}
+/** Cópia com ids novos em toda a subárvore. O pai de cada nó vem da própria árvore (`children`). */
+fun LayerNode.copyDeep(): LayerNode = copy(
+    id = UUID.randomUUID().toString(),
+    children = children.map { it.copyDeep() }
+)
 
 fun List<LayerNode>.collectNestedChildIds(out: MutableSet<String> = HashSet()): Set<String> {
     for (n in this) {

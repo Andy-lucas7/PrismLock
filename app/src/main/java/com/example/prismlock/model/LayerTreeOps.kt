@@ -56,14 +56,13 @@ fun List<LayerNode>.insertBefore(id: String, node: LayerNode): List<LayerNode> {
  * (mesmo nível) ou no topo da raiz.
  */
 fun List<LayerNode>.insertSmart(selectedId: String?, node: LayerNode): List<LayerNode> {
-    val sel = find(selectedId) ?: return this + node.copy(parentId = null)
-    if (node.type == LayerType.DEPTH) return this + node.copy(parentId = null)
+    val sel = find(selectedId) ?: return this + node
+    if (node.type == LayerType.DEPTH) return this + node
     if (sel.type == LayerType.STACK) {
-        return mapNode(sel.id) { it.copy(children = it.children + node.copy(parentId = sel.id)) }
+        return mapNode(sel.id) { it.copy(children = it.children + node) }
     }
-    if (sel.type == LayerType.DEPTH) return this + node.copy(parentId = null)
-    val parent = parentOf(sel.id)
-    return insertAfter(sel.id, node.copy(parentId = parent?.id))
+    if (sel.type == LayerType.DEPTH) return this + node
+    return insertAfter(sel.id, node)
 }
 
 /** Move [id] para antes/depois de [targetId] (ordem da lista) ou para dentro da pilha [targetId]. */
@@ -72,18 +71,16 @@ fun List<LayerNode>.relocate(id: String, targetId: String, mode: DropMode): List
     val node = find(id) ?: return this
     val target = find(targetId) ?: return this
     if (node.containsInSubtree(targetId)) return this
-    val targetParent = parentOf(targetId)
-    val newParentId = when (mode) {
-        DropMode.INSIDE -> if (target.type == LayerType.STACK) target.id else return this
-        DropMode.BEFORE, DropMode.AFTER -> targetParent?.id
+    val intoNested = when (mode) {
+        DropMode.INSIDE -> if (target.type == LayerType.STACK) true else return this
+        DropMode.BEFORE, DropMode.AFTER -> parentOf(targetId) != null
     }
-    if (node.type == LayerType.DEPTH && newParentId != null) return this
-    val moved = node.copy(parentId = newParentId)
+    if (node.type == LayerType.DEPTH && intoNested) return this
     val without = removeNode(id)
     return when (mode) {
-        DropMode.INSIDE -> without.mapNode(target.id) { it.copy(children = it.children + moved) }
-        DropMode.BEFORE -> without.insertBefore(targetId, moved)
-        DropMode.AFTER -> without.insertAfter(targetId, moved)
+        DropMode.INSIDE -> without.mapNode(target.id) { it.copy(children = it.children + node) }
+        DropMode.BEFORE -> without.insertBefore(targetId, node)
+        DropMode.AFTER -> without.insertAfter(targetId, node)
     }
 }
 
@@ -146,8 +143,7 @@ fun List<LayerNode>.groupIntoStack(
         anchor = Anchor.CENTER,
         x = union?.cx ?: ordered.first().x,
         y = union?.cy ?: ordered.first().y,
-        parentId = parentId,
-        children = layoutOrder.map { it.copy(parentId = stackId) }
+        children = layoutOrder
     )
     val idxFront = siblings.indexOfFirst { it.id == ordered.last().id }
     val remaining = siblings.filter { it.id !in pickedIds }.toMutableList()
@@ -163,7 +159,6 @@ fun List<LayerNode>.ungroupStack(stackId: String, boxes: Map<String, NormBox>): 
     val placed = stack.children.map { child ->
         val b = boxes[child.id]
         child.copy(
-            parentId = parentId,
             anchor = if (b != null) Anchor.CENTER else child.anchor,
             x = b?.cx ?: stack.x,
             y = b?.cy ?: stack.y,
@@ -194,8 +189,7 @@ fun List<LayerNode>.duplicateAll(ids: Set<String>): Pair<List<LayerNode>, List<S
     for (id in ids) {
         val n = out.find(id) ?: continue
         if (n.type == LayerType.DEPTH) continue
-        val parent = out.parentOf(id)
-        val copy = n.copyDeep(newParentId = parent?.id)
+        val copy = n.copyDeep()
         out = out.insertAfter(id, copy)
         copies.add(copy.id)
     }
