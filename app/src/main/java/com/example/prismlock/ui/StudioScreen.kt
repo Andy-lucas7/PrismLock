@@ -330,7 +330,21 @@ fun StudioScreen(
     var activeContextPanel by remember(project.id) { mutableStateOf<ProjectContextPanel?>(null) }
     var sheetExpanded by remember(project.id) { mutableStateOf(true) }
     val globalsMap = remember(project.globals) { project.globalsMap() }
-    var showAddMenu by remember(project.id) { mutableStateOf(false) }
+    var multiIdsRaw by remember(project.id) { mutableStateOf(emptySet<String>()) }
+    val multiIds = remember(multiIdsRaw, project.layers) {
+        multiIdsRaw.filterTo(LinkedHashSet()) { project.layers.find(it) != null }
+    }
+    val canvasProbe = remember(project.id) { CanvasProbe() }
+    val selectSingle: (String?) -> Unit = { id ->
+        multiIdsRaw = emptySet()
+        onSelectLayer(id)
+    }
+    val toggleMulti: (String) -> Unit = { id ->
+        val base = if (multiIds.isEmpty()) setOfNotNull(selectedId) else multiIds
+        val next = if (id in base) base - id else base + id
+        multiIdsRaw = if (next.size <= 1) emptySet() else next
+        onSelectLayer(if (id in next) id else next.lastOrNull())
+    }
     var showOverflowMenu by remember(project.id) { mutableStateOf(false) }
     var showRenameDialog by remember(project.id) { mutableStateOf(false) }
     var showSaveAsDialog by remember(project.id) { mutableStateOf(false) }
@@ -406,11 +420,14 @@ fun StudioScreen(
                     previewLocked = false,
                     testTouchMode = testTouchMode && activeContextPanel == null && tab == StudioTab.POSITION_TOUCH,
                     onTriggerLayerTouch = ::runLayerTouch,
-                    onSelectLayer = onSelectLayer,
+                    onSelectLayer = selectSingle,
                     onUpdateLayer = onUpdateLayer,
                     onFlushSave = onFlushSave,
                     onDragStateChange = { isActivelyDraggingLayer = it },
                     blurRefreshTick = blurRefreshTick,
+                    multiIds = multiIds,
+                    onToggleMulti = toggleMulti,
+                    probe = canvasProbe,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -426,11 +443,14 @@ fun StudioScreen(
                 previewLocked = previewLocked,
                 testTouchMode = testTouchMode && activeContextPanel == null && tab == StudioTab.POSITION_TOUCH,
                 onTriggerLayerTouch = ::runLayerTouch,
-                onSelectLayer = onSelectLayer,
+                onSelectLayer = selectSingle,
                 onUpdateLayer = onUpdateLayer,
                 onFlushSave = onFlushSave,
                 onDragStateChange = { isActivelyDraggingLayer = it },
                 blurRefreshTick = blurRefreshTick,
+                multiIds = multiIds,
+                onToggleMulti = toggleMulti,
+                probe = canvasProbe,
                 motionNormX = if (sensorActiveNow) liveMotionOffset.first else 0f,
                 motionNormY = if (sensorActiveNow) liveMotionOffset.second else 0f,
                 allowTiltDrag = !project.isWidget && project.motion.enabled && activeContextPanel == ProjectContextPanel.BACKGROUND_3D,
@@ -843,12 +863,15 @@ fun StudioScreen(
                                 project = project,
                                 env = effectiveEnv,
                                 selectedId = selectedId,
-                                onSelect = onSelectLayer,
+                                multiIds = multiIds,
+                                onSelect = selectSingle,
+                                onToggleMulti = toggleMulti,
+                                onClearMulti = { multiIdsRaw = emptySet() },
                                 onCommit = onCommitProject,
-                                showAdd = showAddMenu,
-                                onToggleAdd = { showAddMenu = !showAddMenu },
+                                onAdded = { tab = StudioTab.CONTENT },
                                 onOpenPresets = { showPresetsModal = true },
-                                onImportSvg = onImportSvg
+                                onImportSvg = onImportSvg,
+                                probe = canvasProbe
                             )
                             StudioTab.CONTENT -> ContentTab(
                                 node = selected,

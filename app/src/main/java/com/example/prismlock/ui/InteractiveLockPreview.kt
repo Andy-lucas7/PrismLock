@@ -21,6 +21,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -60,15 +61,18 @@ import com.example.prismlock.engine.Dynamic
 import com.example.prismlock.engine.HitBox
 import com.example.prismlock.engine.KustomFormulaEngine
 import com.example.prismlock.engine.LiquidGlassRenderer
+import com.example.prismlock.engine.SmartSnap
 import com.example.prismlock.engine.TouchActionExecutor
 import com.example.prismlock.engine.WallpaperBaker
 import com.example.prismlock.model.Fill
 import com.example.prismlock.model.LayerNode
 import com.example.prismlock.model.LayerType
+import com.example.prismlock.model.NormBox
 import com.example.prismlock.model.Project
 import com.example.prismlock.model.find
 import com.example.prismlock.model.flatten
 import com.example.prismlock.model.parentOf
+import com.example.prismlock.model.rootIdOf
 import com.example.prismlock.wallpaper.VideoWallpaperRenderer
 import com.example.prismlock.wallpaper.WallpaperCarousel
 import kotlinx.coroutines.Dispatchers
@@ -79,8 +83,10 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.withContext
 import java.time.LocalDateTime
-import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private val SnapAccent = Color(0xFFFF4FD8)
+private val SnapDash = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
 
 private data class PreparedPreview(
     val project: Project,
@@ -89,6 +95,19 @@ private data class PreparedPreview(
     val env: Env,
     val version: Int
 )
+
+/** Últimas caixas desenhadas no canvas do Estúdio, para agrupar/desagrupar mantendo a posição na tela. */
+class CanvasProbe {
+    val hits: MutableList<HitBox> = ArrayList()
+    var baseW: Int = 1
+    var baseH: Int = 1
+
+    fun normBoxes(): Map<String, NormBox> {
+        val w = baseW.coerceAtLeast(1).toFloat()
+        val h = baseH.coerceAtLeast(1).toFloat()
+        return hits.associate { b -> b.id to NormBox(b.rect.left / w, b.rect.top / h, b.rect.right / w, b.rect.bottom / h) }
+    }
+}
 
 private fun hitTestLayer(
     hits: List<HitBox>,
@@ -132,6 +151,9 @@ fun InteractiveLockPreview(
     motionNormX: Float = 0f,
     motionNormY: Float = 0f,
     allowTiltDrag: Boolean = false,
+    multiIds: Set<String> = emptySet(),
+    onToggleMulti: (String) -> Unit = {},
+    probe: CanvasProbe = remember { CanvasProbe() },
     modifier: Modifier = Modifier
 ) {
     val ctx = LocalContext.current
@@ -140,7 +162,7 @@ fun InteractiveLockPreview(
     val haptic = LocalHapticFeedback.current
     val minTouchPx = with(density) { 48.dp.toPx() }
     val marginPx = with(density) { 24.dp.toPx() }
-    val snapRadiusPx = with(density) { 12.dp.toPx() }
+    val snapRadiusPx = with(density) { 7.dp.toPx() }
 
     val currentProject by rememberUpdatedState(project)
     val currentSelectedId by rememberUpdatedState(selectedId)
@@ -181,10 +203,16 @@ fun InteractiveLockPreview(
             }
         }
     }
-    val hitBoxes = remember(project.id) { mutableListOf<HitBox>() }
+    val hitBoxes = probe.hits
     var selectedHitRect by remember(project.id) { mutableStateOf<RectF?>(null) }
-    var snapLineX by remember(project.id) { mutableStateOf<Float?>(null) }
-    var snapLineY by remember(project.id) { mutableStateOf<Float?>(null) }
+    var snapGuideX by remember(project.id) { mutableStateOf<SmartSnap.Guide?>(null) }
+    var snapGuideY by remember(project.id) { mutableStateOf<SmartSnap.Guide?>(null) }
+    var dragLeft by remember(project.id) { mutableFloatStateOf(0f) }
+    var dragTop by remember(project.id) { mutableFloatStateOf(0f) }
+    var dragRight by remember(project.id) { mutableFloatStateOf(0f) }
+    var dragBottom by remember(project.id) { mutableFloatStateOf(0f) }
+    val currentMulti by rememberUpdatedState(multiIds)
+    val currentOnToggleMulti by rememberUpdatedState(onToggleMulti)
     var activeDraggingLayerId by remember(project.id) { mutableStateOf<String?>(null) }
     val currentActiveDragId by rememberUpdatedState(activeDraggingLayerId)
     val currentOnUpdateLayer by rememberUpdatedState(onUpdateLayer)
@@ -343,10 +371,59 @@ fun InteractiveLockPreview(
                         val baseSnapY = snapRadiusPx / syScale
                         var movedPastSlop = false
                         var totalPan = Offset.Zero
-                        var lastSnapX: Float? = null
-                        var lastSnapY: Float? = null
+                        var stickyX: SmartSnap.Guide? = null
+                        var stickyY: SmartSnap.Guide? = null
+                        val hitX = SmartSnap.Hit()
+                        val hitY = SmartSnap.Hit()
+                        var lastNx = rawX
+                        var lastNy = rawY
 
-                        try {
+                        val layersNow = currentProject.layers
+                        val groupIds: List<String> = if (lockedDragId != null && currentMulti.size > 1) {
+                            val roots = currentMulti.mapNotNull { layersNow.rootIdOf(it) }.distinct()
+                            if (lockedDragId in roots) roots.filter { it != lockedDragId && layersNow.find(it)?.locked == false } else emptyList()
+                        } else emptyList()
+                        val xGuides: List<SmartSnap.Guide>
+                        val yGuides: List<SmartSnap.Guide>
+                        if (lockedDragId != null) {
+                            val excluded = HashSet<String>()
+                            for (rid in groupIds + lockedDragId) {
+                                val rn = layersNow.find(rid) ?: continue
+                                excluded.add(rid)
+                                rn.children.flatten().forEach { (c, _) -> excluded.add(c.id) }
+                            }
+                            val boxes = hitBoxes.filter { it.id !in excluded && it.type != LayerType.DEPTH }
+                                .map { floatArrayOf(it.rect.left, it.rect.top, it.rect.right, it.rect.bottom) }
+                            xGuides = SmartSnap.guidesFor(boxes, cw, ch, baseMarginX, vertical = true)
+                            yGuides = SmartSnap.guidesFor(boxes, cw, ch, baseMarginY, vertical = false)
+                        } else {
+                            xGuides = emptyList()
+                            yGuides = emptyList()
+                        }
+
+                        // Pressionar e segurar num item adiciona/remove ele da seleção múltipla.
+                        var released = false
+                        var longPressed = false
+                        if (picked != null && !currentTestTouchMode) {
+                            val outcome = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                                var acc = Offset.Zero
+                                while (true) {
+                                    val e = awaitPointerEvent()
+                                    if (e.changes.none { it.pressed }) { released = true; break }
+                                    if (e.changes.count { it.pressed } >= 2) break
+                                    acc += e.calculatePan()
+                                    if (acc.getDistance() > touchSlop) break
+                                }
+                                true
+                            }
+                            if (outcome == null) {
+                                longPressed = true
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                currentOnToggleMulti(rootId ?: picked.id)
+                            }
+                        }
+
+                        if (!released) try {
                             do {
                                 val event = awaitPointerEvent()
                                 val pressedCount = event.changes.count { it.pressed }
@@ -381,6 +458,8 @@ fun InteractiveLockPreview(
                                         if (freshNode != null && freshBox != null) {
                                             rawX = freshNode.x
                                             rawY = freshNode.y
+                                            lastNx = freshNode.x
+                                            lastNy = freshNode.y
                                             boxW = freshBox.width()
                                             boxH = freshBox.height()
                                             boxOffsetX = freshBox.left - freshNode.x * cw
@@ -391,7 +470,7 @@ fun InteractiveLockPreview(
                                     totalPan += pan
                                     if (!movedPastSlop && totalPan.getDistance() > touchSlop) {
                                         movedPastSlop = true
-                                        if (picked != null) currentOnSelectLayer(picked.id)
+                                        if (picked != null && !longPressed && picked.id !in currentMulti) currentOnSelectLayer(picked.id)
                                         if (lockedDragId != null) isCanvasGestureActive = true
                                     }
                                     val dragId = lockedDragId
@@ -409,53 +488,36 @@ fun InteractiveLockPreview(
                                         rawY = (rawY + (pan.y / syScale) / ch).coerceIn(0f, 1f)
 
                                         val rawLeft = rawX * cw + boxOffsetX
-                                        val rawCenterX = rawLeft + boxW * 0.5f
-                                        val rawRight = rawLeft + boxW
-                                        var nx = rawX
-                                        val sX: Float? = when {
-                                            abs(rawCenterX - cw * 0.5f) <= baseSnapX -> {
-                                                nx = ((cw * 0.5f - boxW * 0.5f - boxOffsetX) / cw).coerceIn(0f, 1f)
-                                                cw * 0.5f
-                                            }
-                                            abs(rawLeft - baseMarginX) <= baseSnapX -> {
-                                                nx = ((baseMarginX - boxOffsetX) / cw).coerceIn(0f, 1f)
-                                                baseMarginX
-                                            }
-                                            abs(rawRight - (cw - baseMarginX)) <= baseSnapX -> {
-                                                nx = ((cw - baseMarginX - boxW - boxOffsetX) / cw).coerceIn(0f, 1f)
-                                                cw - baseMarginX
-                                            }
-                                            else -> null
-                                        }
-
                                         val rawTop = rawY * ch + boxOffsetY
-                                        val rawCenterY = rawTop + boxH * 0.5f
-                                        val rawBottom = rawTop + boxH
-                                        var ny = rawY
-                                        val sY: Float? = when {
-                                            abs(rawCenterY - ch * 0.5f) <= baseSnapY -> {
-                                                ny = ((ch * 0.5f - boxH * 0.5f - boxOffsetY) / ch).coerceIn(0f, 1f)
-                                                ch * 0.5f
-                                            }
-                                            abs(rawTop - baseMarginY) <= baseSnapY -> {
-                                                ny = ((baseMarginY - boxOffsetY) / ch).coerceIn(0f, 1f)
-                                                baseMarginY
-                                            }
-                                            abs(rawBottom - (ch - baseMarginY)) <= baseSnapY -> {
-                                                ny = ((ch - baseMarginY - boxH - boxOffsetY) / ch).coerceIn(0f, 1f)
-                                                ch - baseMarginY
-                                            }
-                                            else -> null
-                                        }
-
-                                        if ((sX != null && sX != lastSnapX) || (sY != null && sY != lastSnapY)) {
+                                        SmartSnap.snap(rawLeft, boxW, xGuides, baseSnapX, stickyX, hitX)
+                                        SmartSnap.snap(rawTop, boxH, yGuides, baseSnapY, stickyY, hitY)
+                                        val gx = hitX.guide
+                                        val gy = hitY.guide
+                                        val nx = if (gx != null) ((rawLeft + hitX.delta - boxOffsetX) / cw).coerceIn(0f, 1f) else rawX
+                                        val ny = if (gy != null) ((rawTop + hitY.delta - boxOffsetY) / ch).coerceIn(0f, 1f) else rawY
+                                        if ((gx != null && gx !== stickyX) || (gy != null && gy !== stickyY)) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
-                                        lastSnapX = sX
-                                        lastSnapY = sY
-                                        snapLineX = sX?.let { it * sxScale }
-                                        snapLineY = sY?.let { it * syScale }
+                                        stickyX = gx
+                                        stickyY = gy
+                                        snapGuideX = gx
+                                        snapGuideY = gy
+                                        dragLeft = nx * cw + boxOffsetX
+                                        dragTop = ny * ch + boxOffsetY
+                                        dragRight = dragLeft + boxW
+                                        dragBottom = dragTop + boxH
                                         currentOnUpdateLayer(dragId) { it.copy(x = nx, y = ny) }
+                                        val gdx = nx - lastNx
+                                        val gdy = ny - lastNy
+                                        lastNx = nx
+                                        lastNy = ny
+                                        if (groupIds.isNotEmpty() && (gdx != 0f || gdy != 0f)) {
+                                            for (gid in groupIds) {
+                                                currentOnUpdateLayer(gid) {
+                                                    it.copy(x = (it.x + gdx).coerceIn(0f, 1f), y = (it.y + gdy).coerceIn(0f, 1f))
+                                                }
+                                            }
+                                        }
                                         event.changes.forEach { it.consume() }
                                     }
                                 }
@@ -463,11 +525,13 @@ fun InteractiveLockPreview(
                         } finally {
                             isCanvasGestureActive = false
                             activeDraggingLayerId = null
-                            snapLineX = null
-                            snapLineY = null
+                            snapGuideX = null
+                            snapGuideY = null
                         }
 
-                        if (!movedPastSlop) {
+                        if (longPressed) {
+                            if (movedPastSlop) currentOnFlushSave()
+                        } else if (!movedPastSlop) {
                             if (currentTestTouchMode) {
                                 val hitAction = TouchActionExecutor.hitTestActionable(
                                     hitBoxes,
@@ -575,12 +639,39 @@ fun InteractiveLockPreview(
                     }
                 }
             }
-            val dash = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
-            snapLineX?.let { sx ->
-                drawLine(Color(0xD9FFFFFF), Offset(sx, 0f), Offset(sx, size.height), strokeWidth = 2f, pathEffect = dash)
+            probe.baseW = baseW
+            probe.baseH = baseH
+            snapGuideX?.let { g ->
+                val x = g.pos * sxScale
+                if (g.canvas) {
+                    drawLine(Color(0xB3FFFFFF), Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.5f, pathEffect = SnapDash)
+                } else {
+                    val from = minOf(g.from, dragTop) * syScale
+                    val to = maxOf(g.to, dragBottom) * syScale
+                    drawLine(SnapAccent, Offset(x, from), Offset(x, to), strokeWidth = 2f)
+                }
             }
-            snapLineY?.let { sy ->
-                drawLine(Color(0xD9FFFFFF), Offset(0f, sy), Offset(size.width, sy), strokeWidth = 2f, pathEffect = dash)
+            snapGuideY?.let { g ->
+                val y = g.pos * syScale
+                if (g.canvas) {
+                    drawLine(Color(0xB3FFFFFF), Offset(0f, y), Offset(size.width, y), strokeWidth = 1.5f, pathEffect = SnapDash)
+                } else {
+                    val from = minOf(g.from, dragLeft) * sxScale
+                    val to = maxOf(g.to, dragRight) * sxScale
+                    drawLine(SnapAccent, Offset(from, y), Offset(to, y), strokeWidth = 2f)
+                }
+            }
+            if (multiIds.size > 1) {
+                for (box in hitBoxes) {
+                    if (box.id !in multiIds || box.id == currentSelectedId) continue
+                    val r = box.rect
+                    drawRect(
+                        color = SnapAccent,
+                        topLeft = Offset(r.left * sxScale - 5f, r.top * syScale - 5f),
+                        size = Size(r.width() * sxScale + 10f, r.height() * syScale + 10f),
+                        style = Stroke(width = 2f)
+                    )
+                }
             }
             val selBox = hitBoxes.firstOrNull { it.id == currentSelectedId }
             val mappedRect = selBox?.rect?.let { r ->
