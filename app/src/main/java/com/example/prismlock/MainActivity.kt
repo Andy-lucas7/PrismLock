@@ -30,6 +30,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
@@ -39,6 +42,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,6 +69,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.prismlock.data.CrashLog
 import com.example.prismlock.data.EnvProvider
 import com.example.prismlock.data.MediaImporter
 import com.example.prismlock.data.PrismPackageManager
@@ -143,6 +148,7 @@ private val bakeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immedi
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashLog.install(this)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         FontManager.init(this)
@@ -586,6 +592,8 @@ private fun PrismApp() {
     }
 
     var busyLabel by remember { mutableStateOf<String?>(null) }
+    var crashReport by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { crashReport = withContext(Dispatchers.IO) { CrashLog.read(ctx) } }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -1167,6 +1175,34 @@ private fun PrismApp() {
                         androidx.compose.material3.TextButton(onClick = { pendingRestore = null }) { Text("Cancelar") }
                     }
                 }
+            )
+        }
+
+        crashReport?.let { report ->
+            val dismiss = {
+                CrashLog.clear(ctx)
+                crashReport = null
+            }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = dismiss,
+                title = { Text("O app fechou da última vez") },
+                text = {
+                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                        Text("Copie e envie este relatório para corrigir o problema.", fontSize = 13.sp)
+                        Spacer(Modifier.height(8.dp))
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(report, fontSize = 10.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        ctx.getSystemService(android.content.ClipboardManager::class.java)
+                            ?.setPrimaryClip(android.content.ClipData.newPlainText("PrismLock crash", report))
+                        dismiss()
+                    }) { Text("Copiar") }
+                },
+                dismissButton = { TextButton(onClick = dismiss) { Text("Fechar") } }
             )
         }
 

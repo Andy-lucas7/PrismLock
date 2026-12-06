@@ -118,7 +118,9 @@ internal class ProjectLibrary(
         return out
     }
 
-    private fun migrate(list: List<Project>): List<Project> {
+    /** Ids repetidos na lista antiga viram um só (o último salvo vence): a coleção nunca tem chave duplicada. */
+    private fun migrate(legacyList: List<Project>): List<Project> {
+        val list = legacyList.asReversed().distinctBy { it.id }.asReversed()
         list.forEach(::writeProject)
         writeOrder(list)
         return list

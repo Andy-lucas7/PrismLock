@@ -59,6 +59,12 @@ class ProjectLibraryTest {
         assertEquals(listOf("fallback"), lib(dir).load({ emptyList() }, {}).map { it.id })
     }
 
+    @Test fun duplicatedLegacyIdsCollapseKeepingLastCopy() = runBlocking {
+        val list = lib(tmp.newFolder("dup")).load({ listOf(p("a", "velho"), p("b"), p("a", "novo")) }, {})
+        assertEquals(listOf("b", "a"), list.map { it.id })
+        assertEquals("novo", list[1].title)
+    }
+
     @Test fun unsafeIdsBecomeSafeFileNames() {
         assertEquals("a_b_c", ProjectLibrary.safeName("a/b:c"))
     }
