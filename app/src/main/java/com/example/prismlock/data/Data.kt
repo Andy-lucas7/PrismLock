@@ -496,11 +496,80 @@ object ProjectStore {
         return merged
     }
 
+    // ---- Vínculo por instância: cada widget fixado pode mostrar um projeto diferente ----
+    private val bindingsSerializer = MapSerializer(String.serializer(), String.serializer())
+    private fun widgetBindingsFile(ctx: Context): File = File(ipcDir(ctx), "widget_bindings.json")
+    private fun widgetSnapshotFile(ctx: Context, projectId: String): File {
+        val safe = projectId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        return File(ipcDir(ctx), "widget_$safe.json")
+    }
+
+    /** appWidgetId → id do projeto. Instâncias sem vínculo mostram o widget ativo (comportamento antigo). */
+    fun readWidgetBindings(ctx: Context): Map<Int, String> = synchronized(ipcLock) {
+        val f = widgetBindingsFile(ctx)
+        if (!f.exists()) return@synchronized emptyMap()
+        runLogging("PrismStore") { json.decodeFromString(bindingsSerializer, f.readText()) }
+            ?.mapNotNull { (k, v) -> k.toIntOrNull()?.let { it to v } }?.toMap()
+            ?: emptyMap()
+    }
+
+    private fun writeWidgetBindings(ctx: Context, map: Map<Int, String>) {
+        writeAtomicText(widgetBindingsFile(ctx), json.encodeToString(bindingsSerializer, map.mapKeys { it.key.toString() }))
+    }
+
+    fun bindWidgetInstance(ctx: Context, appWidgetId: Int, project: Project) {
+        val clean = project.copy(isWidget = true)
+        writeAtomicText(widgetSnapshotFile(ctx, clean.id), json.encodeToString(Project.serializer(), clean))
+        writeRuntimeGlobals(ctx, clean)
+        writeWidgetBindings(ctx, readWidgetBindings(ctx) + (appWidgetId to clean.id))
+    }
+
+    fun unbindWidgetInstances(ctx: Context, appWidgetIds: IntArray) {
+        val cur = readWidgetBindings(ctx)
+        if (cur.isEmpty()) return
+        val remaining = cur - appWidgetIds.toSet()
+        writeWidgetBindings(ctx, remaining)
+        val stillUsed = remaining.values.toSet()
+        cur.values.filter { it !in stillUsed }.forEach { id -> runCatching { widgetSnapshotFile(ctx, id).delete() } }
+    }
+
+    /** Projeto que a instância [appWidgetId] deve mostrar (vínculo próprio ou o widget ativo). */
+    suspend fun getWidgetForInstance(ctx: Context, appWidgetId: Int): Project {
+        val boundId = readWidgetBindings(ctx)[appWidgetId] ?: return getActiveWidget(ctx)
+        val f = widgetSnapshotFile(ctx, boundId)
+        val disk = synchronized(ipcLock) {
+            if (f.exists()) runLogging("PrismStore") { decodeProject(f.readText()) }?.copy(isWidget = true) else null
+        }
+        return disk?.let { applyRuntimeGlobals(ctx, it) } ?: getActiveWidget(ctx)
+    }
+
+    /** Grava a mudança (ex.: global alternada pelo toque) no lugar de onde a instância lê. */
+    suspend fun saveWidgetForInstance(ctx: Context, appWidgetId: Int, p: Project) {
+        val clean = p.copy(isWidget = true)
+        if (readWidgetBindings(ctx)[appWidgetId] == clean.id) {
+            writeAtomicText(widgetSnapshotFile(ctx, clean.id), json.encodeToString(Project.serializer(), clean))
+            writeRuntimeGlobals(ctx, clean)
+            val activeId = runLogging("PrismStore") {
+                activeWidgetFile(ctx).takeIf { it.exists() }?.let { decodeProject(it.readText())?.id }
+            }
+            if (activeId == clean.id) saveActiveWidget(ctx, clean)
+        } else {
+            saveActiveWidget(ctx, clean)
+        }
+    }
+
+    /** Edições no Estúdio chegam às instâncias vinculadas àquele projeto. */
+    private fun refreshBoundSnapshot(ctx: Context, p: Project) {
+        if (p.id !in readWidgetBindings(ctx).values) return
+        writeAtomicText(widgetSnapshotFile(ctx, p.id), json.encodeToString(Project.serializer(), p.copy(isWidget = true)))
+    }
+
     suspend fun saveActiveWidget(ctx: Context, p: Project): Unit = withContext(Dispatchers.IO) {
         val clean = p.copy(isWidget = true)
         val encoded = json.encodeToString(Project.serializer(), clean)
         writeAtomicText(activeWidgetFile(ctx), encoded)
         writeRuntimeGlobals(ctx, clean)
+        refreshBoundSnapshot(ctx, clean)
         if (!isWallpaperProcess()) {
             ctx.applicationContext.prismStore.edit { prefs ->
                 prefs[ACTIVE_WIDGET_KEY] = encoded
@@ -525,6 +594,7 @@ object ProjectStore {
     suspend fun upsertWidget(ctx: Context, p: Project): Unit = withContext(Dispatchers.IO) {
         val clean = p.copy(isWidget = true)
         writeRuntimeGlobals(ctx, clean)
+        refreshBoundSnapshot(ctx, clean)
         if (isWallpaperProcess()) {
             saveActiveWidget(ctx, clean)
             return@withContext
@@ -583,8 +653,12 @@ object ProjectStore {
             }
         }
         if (corrupted) return
+        val orphanInstances = readWidgetBindings(ctx).filterValues { it == widgetId }.keys.toIntArray()
+        if (orphanInstances.isNotEmpty()) unbindWidgetInstances(ctx, orphanInstances)
         replacementActive?.let { nextActive ->
             saveActiveWidget(ctx, nextActive)
+        }
+        if (replacementActive != null || orphanInstances.isNotEmpty()) {
             com.example.prismlock.widget.PrismWidgetProvider.updateAll(ctx)
         }
         MediaImporter.collectProjectUris(deletedProject).forEach { uri ->

@@ -57,6 +57,12 @@ class PrismWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
     }
 
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        ProjectStore.unbindWidgetInstances(context.applicationContext, appWidgetIds)
+        appWidgetIds.forEach { lastWidgetRenderSig.remove(it) }
+        super.onDeleted(context, appWidgetIds)
+    }
+
     override fun onDisabled(context: Context) {
         cancelMinuteTick(context.applicationContext)
         super.onDisabled(context)
@@ -110,7 +116,12 @@ class PrismWidgetProvider : AppWidgetProvider() {
                         }
                         ACTION_WIDGET_TAP -> {
                             lastWidgetRenderSig.clear()
-                            val widget = ProjectStore.getActiveWidget(appCtx)
+                            val instanceId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+                            val widget = if (instanceId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                                ProjectStore.getWidgetForInstance(appCtx, instanceId)
+                            } else {
+                                ProjectStore.getActiveWidget(appCtx)
+                            }
                             val tappedId = intent.getStringExtra(EXTRA_NODE_ID)
                             val actionable = tappedId?.let { id ->
                                 widget.layers.flatten().map { it.first }.firstOrNull { it.id == id && !it.hidden && it.touch.isActive }
@@ -146,7 +157,13 @@ class PrismWidgetProvider : AppWidgetProvider() {
                                         }
                                     }
                                 )
-                                mutated?.let { ProjectStore.saveActiveWidget(appCtx, it) }
+                                mutated?.let { updated ->
+                                    if (instanceId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                                        ProjectStore.saveWidgetForInstance(appCtx, instanceId, updated)
+                                    } else {
+                                        ProjectStore.saveActiveWidget(appCtx, updated)
+                                    }
+                                }
                                 val mgr = AppWidgetManager.getInstance(appCtx)
                                 val ids = mgr.getAppWidgetIds(ComponentName(appCtx, PrismWidgetProvider::class.java))
                                 if (ids.isNotEmpty()) renderAndPushWidgets(appCtx, mgr, ids)
@@ -216,11 +233,11 @@ class PrismWidgetProvider : AppWidgetProvider() {
          * com a tela apagada ele só dispara ao acordar, então não gasta bateria no bolso. Só existe se o
          * widget mostra hora/data e o wallpaper ativo não é o PrismLock (que já atualiza no TIME_TICK).
          */
-        private fun scheduleMinuteTick(ctx: Context, widget: Project) {
+        private fun scheduleMinuteTick(ctx: Context, needsClock: Boolean) {
             val ourWallpaper = runCatching {
                 android.app.WallpaperManager.getInstance(ctx).wallpaperInfo?.packageName == ctx.packageName
             }.getOrDefault(false)
-            if (ourWallpaper || !widget.dependsOnClock()) {
+            if (ourWallpaper || !needsClock) {
                 cancelMinuteTick(ctx)
                 return
             }
@@ -326,12 +343,14 @@ class PrismWidgetProvider : AppWidgetProvider() {
             EnvProvider.refreshAlarm(ctx)
             EnvProvider.refreshAudio(ctx)
 
-            val widget = ProjectStore.getActiveWidget(ctx)
             val now = LocalDateTime.now()
+            var anyClock = false
             val env = EnvProvider.env.value.copy(locked = false)
             val renderer = LiquidGlassRenderer().apply { attachContext(ctx) }
             try {
                 for (id in appWidgetIds) {
+                    val widget = ProjectStore.getWidgetForInstance(ctx, id)
+                    if (!anyClock && widget.dependsOnClock()) anyClock = true
                     val opts = appWidgetManager.getAppWidgetOptions(id)
                     val sizes = opts.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java)
                     val slotSize = sizes?.firstOrNull { it.width > 10f && it.height > 10f }
@@ -422,7 +441,7 @@ class PrismWidgetProvider : AppWidgetProvider() {
                 }
             } finally {
                 renderer.release()
-                scheduleMinuteTick(ctx, widget)
+                scheduleMinuteTick(ctx, anyClock)
             }
         }
     }
