@@ -585,12 +585,18 @@ private fun PrismApp() {
         }
     }
 
+    var busyLabel by remember { mutableStateOf<String?>(null) }
+
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             val targetProjectId = editingProject.id
             val appCtx = ctx.applicationContext
             scope.launch {
-                val imported = MediaImporter.importToAppStorage(appCtx, uri)
+                val imported = try {
+                    MediaImporter.importToAppStorage(appCtx, uri) { pct -> busyLabel = "Otimizando vídeo para a tela… $pct%" }
+                } finally {
+                    busyLabel = null
+                }
                 if (imported == null) {
                     snackbar.showSnackbar("Não foi possível importar a mídia selecionada")
                     return@launch
@@ -727,16 +733,15 @@ private fun PrismApp() {
         val widgetsN = items.size - views
         snackbar.showSnackbar("Backup restaurado: $views ${if (views == 1) "view" else "views"} e $widgetsN ${if (widgetsN == 1) "widget" else "widgets"}")
     }
-    var backupRunning by remember { mutableStateOf(false) }
     val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) {
             scope.launch {
-                backupRunning = true
+                busyLabel = "Processando backup…"
                 val all = themes + widgets
                 val res = try {
                     PrismPackageManager.exportBackup(ctx, all, uri)
                 } finally {
-                    backupRunning = false
+                    busyLabel = null
                 }
                 snackbar.showSnackbar(
                     when {
@@ -751,11 +756,11 @@ private fun PrismApp() {
     val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
-                backupRunning = true
+                busyLabel = "Processando backup…"
                 val items = try {
                     PrismPackageManager.readBackup(ctx, uri)
                 } finally {
-                    backupRunning = false
+                    busyLabel = null
                 }
                 when {
                     items == null -> snackbar.showSnackbar("Este arquivo não é um backup do PrismLock")
@@ -1165,7 +1170,7 @@ private fun PrismApp() {
             )
         }
 
-        if (backupRunning) {
+        busyLabel?.let { label ->
             Dialog(onDismissRequest = {}) {
                 Row(
                     Modifier
@@ -1176,7 +1181,7 @@ private fun PrismApp() {
                 ) {
                     androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
                     Spacer(Modifier.width(14.dp))
-                    Text("Processando backup…", color = Color.White)
+                    Text(label, color = Color.White)
                 }
             }
         }
