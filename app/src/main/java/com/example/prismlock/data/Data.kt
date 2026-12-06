@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -167,23 +168,58 @@ object ProjectStore {
         .map { s -> s?.let { decodeProject(it)?.let { p -> applyRuntimeGlobals(ctx, p) } } ?: emptyProject }
         .flowOn(Dispatchers.Default)
 
-    fun themesFlow(ctx: Context): Flow<List<Project>> = ctx.applicationContext.prismStore.data
-        .map { it[THEMES_KEY] to it[KEY] }
-        .distinctUntilChanged()
-        .map { (themesRaw, activeRaw) ->
-            val decoded = themesRaw?.let { decodeProjectList(it) }
-            if (!decoded.isNullOrEmpty()) {
-                decoded.map { applyRuntimeGlobals(ctx, it) }
-            } else {
-                val active = activeRaw?.let { decodeProject(it)?.let { p -> applyRuntimeGlobals(ctx, p) } }
-                if (active != null) {
-                    listOf(active)
-                } else {
-                    defaultStarterThemes()
-                }
-            }
-        }
+    fun themesFlow(ctx: Context): Flow<List<Project>> = kotlinx.coroutines.flow.flow {
+        val lib = themesLibrary(ctx)
+        lib.load({ legacyThemes(ctx) }, { dropLegacyKey(ctx, THEMES_KEY) })
+        emitAll(lib.flow())
+    }
+        .map { list -> list.map { applyRuntimeGlobals(ctx, it) } }
         .flowOn(Dispatchers.Default)
+
+    // ---- Biblioteca: um arquivo por projeto (filesDir/projects/{themes,widgets}) ----
+    @Volatile private var themesLib: ProjectLibrary? = null
+    @Volatile private var widgetsLib: ProjectLibrary? = null
+
+    private fun themesLibrary(ctx: Context): ProjectLibrary = themesLib ?: synchronized(this) {
+        themesLib ?: ProjectLibrary(File(ctx.applicationContext.filesDir, "projects/themes"), json) { decodeProject(it) }
+            .also { themesLib = it }
+    }
+
+    private fun widgetsLibrary(ctx: Context): ProjectLibrary = widgetsLib ?: synchronized(this) {
+        widgetsLib ?: ProjectLibrary(File(ctx.applicationContext.filesDir, "projects/widgets"), json) { raw ->
+            decodeProject(raw)?.copy(isWidget = true)
+        }.also { widgetsLib = it }
+    }
+
+    /** Lista antiga do DataStore (só na migração). Vazia ou ausente cai no ativo ou nos modelos iniciais. */
+    private suspend fun legacyThemes(ctx: Context): List<Project> {
+        val prefs = ctx.applicationContext.prismStore.data.first()
+        prefs[THEMES_KEY]?.let { raw ->
+            val parsed = decodeProjectList(raw)
+            if (parsed == null) backupCorruptedJson(ctx, "themes", raw)
+            if (!parsed.isNullOrEmpty()) return parsed
+        }
+        prefs[KEY]?.let { decodeProject(it) }?.let { return listOf(it) }
+        return defaultStarterThemes()
+    }
+
+    private suspend fun legacyWidgets(ctx: Context): List<Project> {
+        val raw = ctx.applicationContext.prismStore.data.first()[WIDGETS_KEY] ?: return defaultStarterWidgets()
+        val parsed = decodeProjectList(raw)
+        if (parsed == null) backupCorruptedJson(ctx, "widgets", raw)
+        return parsed?.takeIf { it.isNotEmpty() }?.map { it.copy(isWidget = true) } ?: defaultStarterWidgets()
+    }
+
+    /** Depois que os arquivos e o índice foram gravados, a lista grande sai do DataStore. */
+    private suspend fun dropLegacyKey(ctx: Context, key: androidx.datastore.preferences.core.Preferences.Key<String>) {
+        ctx.applicationContext.prismStore.edit { it.remove(key) }
+    }
+
+    private suspend fun upsertThemeFile(ctx: Context, p: Project) =
+        themesLibrary(ctx).upsert(p, { legacyThemes(ctx) }, { dropLegacyKey(ctx, THEMES_KEY) })
+
+    private suspend fun upsertWidgetFile(ctx: Context, p: Project) =
+        widgetsLibrary(ctx).upsert(p, { legacyWidgets(ctx) }, { dropLegacyKey(ctx, WIDGETS_KEY) })
 
     /** One starter per style/audience, mirroring the most-saved lock screen styles (see Presets.all). */
     private val starterThemes: List<Project> by lazy { listOf(
@@ -300,73 +336,24 @@ object ProjectStore {
         writeAtomicText(activeProjectFile(ctx), s)
         writeRuntimeGlobals(ctx, p)
         if (!isWallpaperProcess()) {
-            ctx.applicationContext.prismStore.edit { prefs ->
-                prefs[KEY] = s
-                val rawList = prefs[THEMES_KEY]
-                val curList = if (rawList == null) {
-                    mutableListOf()
-                } else {
-                    val parsed = decodeProjectList(rawList)
-                    if (parsed == null) {
-                        backupCorruptedJson(ctx, "themes", rawList)
-                        return@edit
-                    }
-                    parsed.toMutableList()
-                }
-                val idx = curList.indexOfFirst { it.id == p.id }
-                if (idx >= 0) curList[idx] = p else curList.add(p)
-                prefs[THEMES_KEY] = json.encodeToString(listSerializer, curList)
-            }
+            ctx.applicationContext.prismStore.edit { prefs -> prefs[KEY] = s }
+            upsertThemeFile(ctx, p)
         }
     }
 
     suspend fun upsertTheme(ctx: Context, p: Project) {
         writeRuntimeGlobals(ctx, p)
-        ctx.applicationContext.prismStore.edit { prefs ->
-            val rawList = prefs[THEMES_KEY]
-            val baseList = if (rawList == null) {
-                val active = prefs[KEY]?.let { decodeProject(it) }
-                if (active != null) mutableListOf(active) else defaultStarterThemes().toMutableList()
-            } else {
-                val parsed = decodeProjectList(rawList)
-                if (parsed == null) {
-                    backupCorruptedJson(ctx, "themes", rawList)
-                    return@edit
-                }
-                parsed.toMutableList()
-            }
-            val idx = baseList.indexOfFirst { it.id == p.id }
-            if (idx >= 0) baseList[idx] = p else baseList.add(p)
-            prefs[THEMES_KEY] = json.encodeToString(listSerializer, baseList)
-        }
+        upsertThemeFile(ctx, p)
     }
 
     suspend fun deleteTheme(ctx: Context, themeId: String) {
-        var activeProject: Project? = null
-        var remainingList: List<Project> = emptyList()
-        var deletedProject: Project? = null
-        var corrupted = false
-        ctx.applicationContext.prismStore.edit { prefs ->
-            val rawList = prefs[THEMES_KEY]
-            val curList = if (rawList == null) {
-                defaultStarterThemes()
-            } else {
-                val parsed = decodeProjectList(rawList)
-                if (parsed == null) {
-                    backupCorruptedJson(ctx, "themes", rawList)
-                    corrupted = true
-                    return@edit
-                }
-                parsed
-            }
-            deletedProject = curList.firstOrNull { it.id == themeId }
-            val remaining = curList.filterNot { it.id == themeId }.ifEmpty { defaultStarterThemes().take(1) }
-            remainingList = remaining
-            activeProject = prefs[KEY]?.let { decodeProject(it) }
-            prefs[THEMES_KEY] = json.encodeToString(listSerializer, remaining)
-        }
-        if (corrupted) return
-        val active = activeProject
+        val (deletedProject, remainingList) = themesLibrary(ctx).remove(
+            themeId,
+            ifEmpty = { defaultStarterThemes().first() },
+            legacy = { legacyThemes(ctx) },
+            onMigrated = { dropLegacyKey(ctx, THEMES_KEY) }
+        )
+        val active = ctx.applicationContext.prismStore.data.first()[KEY]?.let { decodeProject(it) }
         val stillInUse = (active?.folderUri?.contains(themeId) == true || active?.imageUri?.contains(themeId) == true) ||
             remainingList.any { it.folderUri?.contains(themeId) == true || it.imageUri?.contains(themeId) == true }
         if (!stillInUse) {
@@ -461,13 +448,12 @@ object ProjectStore {
         widgetAspect = 2.0f
     )
 
-    fun widgetsFlow(ctx: Context): Flow<List<Project>> = ctx.applicationContext.prismStore.data
-        .map { it[WIDGETS_KEY] }
-        .distinctUntilChanged()
-        .map { raw ->
-            val decoded = raw?.let { decodeProjectList(it) }
-            if (!decoded.isNullOrEmpty()) decoded.map { applyRuntimeGlobals(ctx, it.copy(isWidget = true)) } else defaultStarterWidgets()
-        }
+    fun widgetsFlow(ctx: Context): Flow<List<Project>> = kotlinx.coroutines.flow.flow {
+        val lib = widgetsLibrary(ctx)
+        lib.load({ legacyWidgets(ctx) }, { dropLegacyKey(ctx, WIDGETS_KEY) })
+        emitAll(lib.flow())
+    }
+        .map { list -> if (list.isEmpty()) defaultStarterWidgets() else list.map { applyRuntimeGlobals(ctx, it.copy(isWidget = true)) } }
         .flowOn(Dispatchers.Default)
 
     fun activeWidgetFlow(ctx: Context): Flow<Project> = ctx.applicationContext.prismStore.data
@@ -571,23 +557,8 @@ object ProjectStore {
         writeRuntimeGlobals(ctx, clean)
         refreshBoundSnapshot(ctx, clean)
         if (!isWallpaperProcess()) {
-            ctx.applicationContext.prismStore.edit { prefs ->
-                prefs[ACTIVE_WIDGET_KEY] = encoded
-                val rawList = prefs[WIDGETS_KEY]
-                val curList = if (rawList == null) {
-                    defaultStarterWidgets().toMutableList()
-                } else {
-                    val parsed = decodeProjectList(rawList)
-                    if (parsed == null) {
-                        backupCorruptedJson(ctx, "widgets", rawList)
-                        return@edit
-                    }
-                    parsed.toMutableList()
-                }
-                val idx = curList.indexOfFirst { it.id == clean.id }
-                if (idx >= 0) curList[idx] = clean else curList.add(clean)
-                prefs[WIDGETS_KEY] = json.encodeToString(listSerializer, curList)
-            }
+            ctx.applicationContext.prismStore.edit { prefs -> prefs[ACTIVE_WIDGET_KEY] = encoded }
+            upsertWidgetFile(ctx, clean)
         }
     }
 
@@ -599,24 +570,10 @@ object ProjectStore {
             saveActiveWidget(ctx, clean)
             return@withContext
         }
+        upsertWidgetFile(ctx, clean)
         var shouldWriteActiveIpc = false
         ctx.applicationContext.prismStore.edit { prefs ->
-            val rawList = prefs[WIDGETS_KEY]
-            val baseList = if (rawList == null) {
-                defaultStarterWidgets().toMutableList()
-            } else {
-                val parsed = decodeProjectList(rawList)
-                if (parsed == null) {
-                    backupCorruptedJson(ctx, "widgets", rawList)
-                    return@edit
-                }
-                parsed.toMutableList()
-            }
-            val idx = baseList.indexOfFirst { it.id == clean.id }
-            if (idx >= 0) baseList[idx] = clean else baseList.add(clean)
-            prefs[WIDGETS_KEY] = json.encodeToString(listSerializer, baseList)
-            val activeRaw = prefs[ACTIVE_WIDGET_KEY]
-            val active = activeRaw?.let { decodeProject(it) }
+            val active = prefs[ACTIVE_WIDGET_KEY]?.let { decodeProject(it) }
             if (active?.id == clean.id) {
                 prefs[ACTIVE_WIDGET_KEY] = json.encodeToString(Project.serializer(), clean)
                 shouldWriteActiveIpc = true
@@ -628,31 +585,14 @@ object ProjectStore {
     }
 
     suspend fun deleteWidget(ctx: Context, widgetId: String) {
-        var deletedProject: Project? = null
-        var replacementActive: Project? = null
-        var corrupted = false
-        ctx.applicationContext.prismStore.edit { prefs ->
-            val rawList = prefs[WIDGETS_KEY]
-            val curList = if (rawList == null) {
-                defaultStarterWidgets()
-            } else {
-                val parsed = decodeProjectList(rawList)
-                if (parsed == null) {
-                    backupCorruptedJson(ctx, "widgets", rawList)
-                    corrupted = true
-                    return@edit
-                }
-                parsed
-            }
-            deletedProject = curList.firstOrNull { it.id == widgetId }
-            val remaining = curList.filterNot { it.id == widgetId }.ifEmpty { defaultStarterWidgets().take(1) }
-            prefs[WIDGETS_KEY] = json.encodeToString(listSerializer, remaining)
-            val activeId = prefs[ACTIVE_WIDGET_KEY]?.let { decodeProject(it) }?.id
-            if (activeId == widgetId) {
-                replacementActive = remaining.first()
-            }
-        }
-        if (corrupted) return
+        val (deletedProject, remaining) = widgetsLibrary(ctx).remove(
+            widgetId,
+            ifEmpty = { defaultStarterWidgets().first() },
+            legacy = { legacyWidgets(ctx) },
+            onMigrated = { dropLegacyKey(ctx, WIDGETS_KEY) }
+        )
+        val activeId = ctx.applicationContext.prismStore.data.first()[ACTIVE_WIDGET_KEY]?.let { decodeProject(it) }?.id
+        val replacementActive = if (activeId == widgetId) remaining.first() else null
         val orphanInstances = readWidgetBindings(ctx).filterValues { it == widgetId }.keys.toIntArray()
         if (orphanInstances.isNotEmpty()) unbindWidgetInstances(ctx, orphanInstances)
         replacementActive?.let { nextActive ->
