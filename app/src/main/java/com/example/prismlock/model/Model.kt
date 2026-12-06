@@ -14,6 +14,8 @@ import kotlin.math.roundToInt
 @Serializable enum class Dir { VERTICAL, HORIZONTAL }
 @Serializable enum class Align { START, CENTER, END }
 @Serializable enum class MotionAxes { BOTH, HORIZONTAL, VERTICAL }
+/** Como a tela de bloqueio sai ao desbloquear. */
+@Serializable enum class UnlockStyle { FADE, DOOR_LEFT, DOOR_RIGHT, DOORS_SPLIT, SLIDE_UP, ZOOM }
 @Serializable enum class LayerMotion { FOLLOW_PLANE, STILL, CUSTOM }
 
 @Serializable
@@ -227,7 +229,8 @@ data class Project(
     val isWidget: Boolean = false,
     val widgetAspect: Float = 2.0f,
     val customAssets: Map<String, String> = emptyMap(),
-    val motion: MotionScene = MotionScene()
+    val motion: MotionScene = MotionScene(),
+    val unlockStyle: UnlockStyle = UnlockStyle.FADE
 ) {
     fun isDepthEnabledFor(imageKey: String): Boolean =
         depthOverrides[imageKey] ?: defaultDepthForNewImages

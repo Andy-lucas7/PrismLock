@@ -3,7 +3,6 @@ package com.example.prismlock
 import com.example.prismlock.data.Env
 import com.example.prismlock.engine.Dynamic
 import com.example.prismlock.engine.FxDocs
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDateTime
@@ -25,12 +24,14 @@ class FxDocsTest {
 
     @Test
     fun everyDocumentedExampleMatchesTheEngine() {
-        for (entry in FxDocs.ENTRIES) {
-            for (ex in entry.examples) {
-                val expected = ex.expected ?: continue
-                assertEquals("${entry.id}: ${ex.input}", expected, Dynamic.eval(ex.input, env, now, globals))
+        val mismatches = FxDocs.ENTRIES.flatMap { entry ->
+            entry.examples.mapNotNull { ex ->
+                val expected = ex.expected ?: return@mapNotNull null
+                val actual = Dynamic.eval(ex.input, env, now, globals)
+                if (actual == expected) null else "${entry.id}: ${ex.input} esperado <$expected> veio <$actual>"
             }
         }
+        assertTrue(mismatches.joinToString("\n"), mismatches.isEmpty())
     }
 
     @Test

@@ -102,6 +102,7 @@ class PrismWallpaperService : WallpaperService() {
         private val sceneMutex = Mutex()
         private val wakeInterpolator = OvershootInterpolator(1.08f)
         private val linearInterpolator = LinearInterpolator()
+        private val unlockInterpolator = android.view.animation.PathInterpolator(0.22f, 0f, 0f, 1f)
 
         private var project = Project()
             set(value) {
@@ -1102,9 +1103,10 @@ class PrismWallpaperService : WallpaperService() {
             }
             stopAnimations()
             val startAlpha = lockAlpha
+            val style = project.unlockStyle
             activeAnimator = ValueAnimator.ofFloat(startAlpha, 0f).apply {
-                duration = 260L
-                interpolator = linearInterpolator
+                duration = com.example.prismlock.engine.UnlockTransition.durationMs(style)
+                interpolator = if (style == com.example.prismlock.model.UnlockStyle.FADE) linearInterpolator else unlockInterpolator
                 addUpdateListener { anim ->
                     if (!surfaceVisible || !isVisible || !isCurrentEngine()) {
                         anim.cancel()

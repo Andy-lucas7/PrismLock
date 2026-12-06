@@ -43,6 +43,7 @@ import com.example.prismlock.model.LayerNode
 import com.example.prismlock.model.LayerType
 import com.example.prismlock.model.Project
 import com.example.prismlock.model.ShapeKind
+import com.example.prismlock.model.UnlockStyle
 import com.example.prismlock.model.collectNestedChildIds
 import com.example.prismlock.model.flatten
 import com.example.prismlock.wallpaper.WallpaperCarousel
@@ -206,6 +207,7 @@ class LiquidGlassRenderer {
     }
 
     private val workspaces = ThreadLocal.withInitial { Workspace() }
+    private val unlockFx = UnlockTransition()
     private val ws: Workspace get() = workspaces.get()!!
     private val generatingAssets = ThreadLocal<Boolean>()
 
@@ -1365,6 +1367,11 @@ class LiquidGlassRenderer {
             canvas.drawRect(dstRectF, dimPaint)
         }
 
+        if (project.unlockStyle != UnlockStyle.FADE && !project.isWidget && la < 0.998f) {
+            drawUnlockPanel(canvas, project, scene, baseSharp, depthMask, 1f - la, targetW, targetH)
+            return
+        }
+
         if (!hasMotion && scene.isSingleCompleteFrame() && completeBmp != null && !completeBmp.isRecycled) {
             val combinedAlpha = (la * 255f).roundToInt().coerceIn(0, 255)
             if (combinedAlpha > 0) {
@@ -1433,6 +1440,42 @@ class LiquidGlassRenderer {
             canvas.translate(-cx, -cy)
             canvas.drawBitmap(overlayBmp, null, dstRectF, filterPaint)
             canvas.restore()
+        }
+    }
+
+    /** Tela de bloqueio inteira (fundo + camadas) saindo como porta, subindo ou aproximando. */
+    private fun drawUnlockPanel(
+        canvas: Canvas,
+        project: Project,
+        scene: BakedMinuteScene,
+        baseSharp: Bitmap?,
+        depthMask: Bitmap?,
+        t: Float,
+        targetW: Int,
+        targetH: Int
+    ) {
+        val style = project.unlockStyle
+        val alpha = (unlockFx.panelAlpha(style, t) * 255f).roundToInt().coerceIn(0, 255)
+        if (alpha == 0) return
+        val complete = scene.completeLockscreenBitmap?.takeIf { !it.isRecycled }
+        unlockFx.drawPanel(canvas, style, t, targetW.toFloat(), targetH.toFloat()) { c ->
+            filterPaint.reset()
+            filterPaint.isAntiAlias = true
+            filterPaint.isFilterBitmap = true
+            filterPaint.alpha = alpha
+            if (complete != null) {
+                c.drawBitmap(complete, null, dstRectF, filterPaint)
+            } else {
+                if (baseSharp != null && !baseSharp.isRecycled) c.drawBitmap(baseSharp, null, dstRectF, filterPaint)
+                if (project.dim > 0.005f) {
+                    dimPaint.color = Color.argb((project.dim.coerceIn(0f, 0.8f) * alpha).roundToInt(), 0, 0, 0)
+                    c.drawRect(dstRectF, dimPaint)
+                }
+                if (!scene.clockLayerBitmap.isRecycled) c.drawBitmap(scene.clockLayerBitmap, null, dstRectF, filterPaint)
+                if (scene.showDepth && depthMask != null && !depthMask.isRecycled) c.drawBitmap(depthMask, null, dstRectF, filterPaint)
+                val overlay = scene.overlayLayerBitmap
+                if (overlay != null && !overlay.isRecycled) c.drawBitmap(overlay, null, dstRectF, filterPaint)
+            }
         }
     }
 

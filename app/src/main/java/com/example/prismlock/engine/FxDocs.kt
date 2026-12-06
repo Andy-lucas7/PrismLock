@@ -62,7 +62,7 @@ object FxDocs {
             group = "Tempo",
             signature = "df(padrão)",
             summary = "Data e hora atuais num formato. Atualiza a cada minuto (ou a cada segundo se o padrão tiver segundos).",
-            args = listOf(Arg("padrão", "Letras do formato de data; texto fixo entre aspas simples")),
+            args = listOf(Arg("padrão", "Letras do formato; com : / ou espaço, use aspas: df(\"HH:mm\")")),
             optionsTitle = "Letras mais usadas",
             options = listOf(
                 Option("HH · H", "hora 00–23 · 0–23"),
@@ -78,8 +78,8 @@ object FxDocs {
                 Option("S", "segundos desde 1970 (para contas)")
             ),
             examples = listOf(
-                Example("\$df(HH:mm)\$", "18:45"),
-                Example("\$df(dd/MM)\$", "17/11"),
+                Example("\$df(\"HH:mm\")\$", "18:45"),
+                Example("\$df(\"dd/MM\")\$", "17/11"),
                 Example("\$df(D)\$", "321")
             )
         ),
@@ -89,12 +89,12 @@ object FxDocs {
             signature = "tf(alvo, unidade)",
             summary = "Quanto falta até um horário ou data. Sem unidade, escreve por extenso (2h 5m).",
             args = listOf(
-                Arg("alvo", "HH:mm (hoje ou amanhã), aaaa-mm-dd ou data-hora ISO"),
+                Arg("alvo", "\"HH:mm\" entre aspas (hoje ou amanhã), \"aaaa-mm-dd\" ou data-hora ISO"),
                 Arg("unidade", "D, H, M ou S para devolver só o número", optional = true)
             ),
             examples = listOf(
-                Example("\$tf(20:00)\$", "1h 14m"),
-                Example("\$tf(20:00, M)\$", "74"),
+                Example("\$tf(\"20:00\")\$", "1h 14m"),
+                Example("\$tf(\"20:00\", M)\$", "74"),
                 Example("\$tf(si(alarm))\$", "1h 14m", "tempo até o próximo alarme")
             )
         ),

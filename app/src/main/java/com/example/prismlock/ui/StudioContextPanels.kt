@@ -194,6 +194,7 @@ internal fun BackgroundContextPanel(
     onBokehDragStateChange: (Boolean) -> Unit = {},
     liveSensorPreview: Boolean = false,
     onToggleLiveSensorPreview: () -> Unit = {},
+    onTestUnlock: () -> Unit = {},
     onApplyWallpaper: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -465,6 +466,7 @@ internal fun BackgroundContextPanel(
         }
 
         if (!project.isWidget) {
+            UnlockStyleSection(project = project, onCommit = onCommit, onTest = onTestUnlock)
             Motion3DControlSection(
                 project = project,
                 hasSubject3d = project.depth && project.layers.any { it.type == LayerType.DEPTH && !it.hidden },

@@ -334,6 +334,9 @@ fun StudioScreen(
     var activeContextPanel by remember(project.id) { mutableStateOf<ProjectContextPanel?>(null) }
     var sheetExpanded by remember(project.id) { mutableStateOf(true) }
     var fullView by remember(project.id) { mutableStateOf(false) }
+    val unlockAnim = remember(project.id) { androidx.compose.animation.core.Animatable(0f) }
+    val unlockTestScope = rememberCoroutineScope()
+    val unlockAnimating by remember(unlockAnim) { androidx.compose.runtime.derivedStateOf { unlockAnim.value > 0f } }
     var fullViewHint by remember(project.id) { mutableIntStateOf(0) }
     androidx.activity.compose.BackHandler(enabled = fullView) { fullView = false }
     val hostView = androidx.compose.ui.platform.LocalView.current
@@ -451,6 +454,14 @@ fun StudioScreen(
                 )
             }
         } else {
+            if (unlockAnimating && bgBitmap != null && !bgBitmap.isRecycled) {
+                androidx.compose.foundation.Image(
+                    bitmap = remember(bgBitmap) { bgBitmap.asImageBitmap() },
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             InteractiveLockPreview(
                 renderer = renderer,
                 project = project,
@@ -473,7 +484,7 @@ fun StudioScreen(
                 motionNormX = if (sensorActiveNow) liveMotionOffset.first else 0f,
                 motionNormY = if (sensorActiveNow) liveMotionOffset.second else 0f,
                 allowTiltDrag = !project.isWidget && project.motion.enabled && activeContextPanel == ProjectContextPanel.BACKGROUND_3D,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().unlockPreviewTransform(project.unlockStyle) { unlockAnim.value }
             )
         }
 
@@ -852,6 +863,20 @@ fun StudioScreen(
                                         onBokehDragStateChange = onBokehDragStateChange,
                                         liveSensorPreview = liveSensorPreview,
                                         onToggleLiveSensorPreview = { liveSensorPreview = !liveSensorPreview },
+                                        onTestUnlock = {
+                                            unlockTestScope.launch {
+                                                unlockAnim.snapTo(0f)
+                                                unlockAnim.animateTo(
+                                                    1f,
+                                                    tween(
+                                                        com.example.prismlock.engine.UnlockTransition.durationMs(project.unlockStyle).toInt(),
+                                                        easing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 0f, 0f, 1f)
+                                                    )
+                                                )
+                                                kotlinx.coroutines.delay(450)
+                                                unlockAnim.animateTo(0f, tween(PrismMotion.Duration.BASE))
+                                            }
+                                        },
                                         onApplyWallpaper = onApply
                                     )
                                     ProjectContextPanel.GLOBALS -> GlobalsTab(
