@@ -276,6 +276,7 @@ class PrismWallpaperService : WallpaperService() {
                     refreshWidgetsIfHomeVisible()
                     if (!isDeviceLocked() && hasOnlyLockLayers()) return
                     EnvProvider.refreshAlarm(this@PrismWallpaperService)
+                    EnvProvider.refreshNetwork(this@PrismWallpaperService)
                     scope.launchSafe {
                         ensureBakedMinuteScene(force = false)
                         if (isCurrentEngine() && surfaceVisible && isVisible) drawOnce()
@@ -408,6 +409,7 @@ class PrismWallpaperService : WallpaperService() {
             EnvProvider.refreshBattery(this@PrismWallpaperService)
             EnvProvider.refreshAlarm(this@PrismWallpaperService)
             EnvProvider.refreshAudio(this@PrismWallpaperService)
+            EnvProvider.refreshNetwork(this@PrismWallpaperService)
             EnvProvider.update { it.copy(locked = isDeviceLocked()) }
 
             initJob = scope.launchSafe {
@@ -462,6 +464,7 @@ class PrismWallpaperService : WallpaperService() {
                 EnvProvider.refreshBattery(this@PrismWallpaperService)
                 syncLiveReceiver()
                 EnvProvider.refreshAudio(this@PrismWallpaperService)
+                EnvProvider.refreshNetwork(this@PrismWallpaperService)
                 val locked = isDeviceLocked()
                 EnvProvider.update { it.copy(locked = locked) }
                 if (locked) {

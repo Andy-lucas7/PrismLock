@@ -286,7 +286,44 @@ internal fun LayersTab(
                 AssistChip(onClick = { add(LayerNode(name = "Texto", text = "{HH}:{mm}", size = 120f)) }, label = { Text("Texto/Código", fontSize = 11.sp) }, colors = chipColors)
                 AssistChip(onClick = { add(LayerNode(name = "Pilha V", type = LayerType.STACK, dir = Dir.VERTICAL, spacing = 10f)) }, label = { Text("Pilha Vertical", fontSize = 11.sp) }, colors = chipColors)
                 AssistChip(onClick = { add(LayerNode(name = "Pilha H", type = LayerType.STACK, dir = Dir.HORIZONTAL, spacing = 12f)) }, label = { Text("Pilha Horizontal", fontSize = 11.sp) }, colors = chipColors)
-                AssistChip(onClick = { add(LayerNode(name = "Forma", type = LayerType.SHAPE, shape = ShapeKind.RECT, w = 300f, h = 120f, corner = 32f)) }, label = { Text("Forma", fontSize = 11.sp) }, colors = chipColors)
+                AssistChip(onClick = { add(LayerNode(name = "Retângulo", type = LayerType.SHAPE, shape = ShapeKind.RECT, w = 300f, h = 120f, corner = 32f)) }, label = { Text("Retângulo", fontSize = 11.sp) }, colors = chipColors)
+                AssistChip(onClick = { add(LayerNode(name = "Círculo", type = LayerType.SHAPE, shape = ShapeKind.CIRCLE, w = 120f, h = 120f)) }, label = { Text("Círculo", fontSize = 11.sp) }, colors = chipColors)
+                AssistChip(onClick = { add(LayerNode(name = "Divisor", type = LayerType.SHAPE, shape = ShapeKind.LINE, w = 4f, h = 140f, corner = 2f, color = 0xB3FFFFFF.toInt())) }, label = { Text("Linha divisória", fontSize = 11.sp) }, colors = chipColors)
+                AssistChip(
+                    onClick = {
+                        add(
+                            LayerNode(
+                                name = "Status bloqueio",
+                                type = LayerType.SHAPE,
+                                shape = ShapeKind.CIRCLE,
+                                w = 28f,
+                                h = 28f,
+                                fxColor = "\$if(si(locked), \"#FFFF6B6B\", \"#FF4ADE80\")\$"
+                            )
+                        )
+                    },
+                    label = { Text("Ponto de status", fontSize = 11.sp) },
+                    colors = chipColors
+                )
+                AssistChip(
+                    onClick = {
+                        add(
+                            LayerNode(
+                                name = "Sinal Wi-Fi",
+                                type = LayerType.SHAPE,
+                                shape = ShapeKind.SIGNAL,
+                                w = 96f,
+                                h = 72f,
+                                corner = 4f,
+                                segments = 5,
+                                value = "\$si(wifi)\$",
+                                trackColor = 0x40FFFFFF
+                            )
+                        )
+                    },
+                    label = { Text("Sinal (barras)", fontSize = 11.sp) },
+                    colors = chipColors
+                )
                 AssistChip(onClick = { add(LayerNode(name = "Barra", type = LayerType.SHAPE, shape = ShapeKind.BAR, w = 320f, h = 18f, corner = 9f, value = "bat")) }, label = { Text("Progresso", fontSize = 11.sp) }, colors = chipColors)
                 AssistChip(onClick = { add(LayerNode(name = "Ícone", type = LayerType.ICON, icon = "weather", w = 72f, h = 72f)) }, label = { Text("Ícone", fontSize = 11.sp) }, colors = chipColors)
                 AssistChip(onClick = { add(LayerNode(name = "Imagem Dinâmica", type = LayerType.IMAGE, w = 220f, h = 220f, corner = 36f)) }, label = { Text("Imagem / Ativo", fontSize = 11.sp) }, colors = chipColors)

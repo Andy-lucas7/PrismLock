@@ -1911,7 +1911,7 @@ class LiquidGlassRenderer {
                 val frac = (Dynamic.number(node.value, env, now, globals) / 100.0).toFloat().coerceIn(0f, 1f)
                 val p = buildShapePath(node, w, h, u, frac)
                 val strokePx = (minOf(w, h) * 0.35f).coerceAtLeast(8f * u)
-                val gKey = "S|${node.shape}|$w|$h|${node.corner}|${node.strokeWidth}|$frac|$u"
+                val gKey = "S|${node.shape}|$w|$h|${node.corner}|${node.strokeWidth}|${node.segments}|$frac|$u"
                 Measured(w, h, p, gKey, node, dxPx, dyPx, baseStrokePx = strokePx)
             }
             LayerType.ICON, LayerType.SVG -> {
@@ -1983,6 +1983,15 @@ class LiquidGlassRenderer {
                 arc.addArc(oval, -90f, 360f * frac)
                 val stroke = Paint().apply { style = Paint.Style.STROKE; strokeWidth = sw; strokeCap = Paint.Cap.ROUND }
                 stroke.getFillPath(arc, p)
+            }
+            ShapeKind.SIGNAL -> {
+                val rects = SignalBars.rects(w, h, node.segments)
+                val lit = SignalBars.litCount(frac, node.segments)
+                for (i in 0 until lit) {
+                    val r = rects[i]
+                    val rc = minOf(c, (r[2] - r[0]) / 2f, (r[3] - r[1]) / 2f)
+                    p.addRoundRect(r[0], r[1], r[2], r[3], rc, rc, Path.Direction.CW)
+                }
             }
         }
         return p
@@ -2087,11 +2096,17 @@ class LiquidGlassRenderer {
             return
         }
 
-        if (node.type == LayerType.SHAPE && (node.shape == ShapeKind.BAR || node.shape == ShapeKind.RING)) {
+        if (node.type == LayerType.SHAPE && (node.shape == ShapeKind.BAR || node.shape == ShapeKind.RING || node.shape == ShapeKind.SIGNAL)) {
             paint.reset()
             paint.isAntiAlias = true
             paint.color = applyAlpha(node.trackColor, alpha)
-            if (node.shape == ShapeKind.BAR) {
+            if (node.shape == ShapeKind.SIGNAL) {
+                val c = node.corner * u
+                for (r in SignalBars.rects(m.w, m.h, node.segments)) {
+                    val rc = minOf(c, (r[2] - r[0]) / 2f, (r[3] - r[1]) / 2f)
+                    canvas.drawRoundRect(r[0], r[1], r[2], r[3], rc, rc, paint)
+                }
+            } else if (node.shape == ShapeKind.BAR) {
                 val c = node.corner * u
                 canvas.drawRoundRect(0f, 0f, m.w, m.h, c, c, paint)
             } else {

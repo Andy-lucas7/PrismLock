@@ -305,6 +305,7 @@ private fun PrismApp() {
     LaunchedEffect(deferHubPreviews) {
         if (deferHubPreviews) return@LaunchedEffect
         EnvProvider.refreshAudio(ctx)
+        EnvProvider.refreshNetwork(ctx)
         val savedFolder = ProjectStore.fontFolderUri(ctx)
         fontFolderUri = savedFolder
         if (savedFolder != null) {

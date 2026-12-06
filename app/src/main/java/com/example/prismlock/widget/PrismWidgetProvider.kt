@@ -342,6 +342,7 @@ class PrismWidgetProvider : AppWidgetProvider() {
             EnvProvider.refreshBattery(ctx)
             EnvProvider.refreshAlarm(ctx)
             EnvProvider.refreshAudio(ctx)
+            EnvProvider.refreshNetwork(ctx)
 
             val now = LocalDateTime.now()
             var anyClock = false

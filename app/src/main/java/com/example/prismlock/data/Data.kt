@@ -704,13 +704,39 @@ data class Env(
     val locked: Boolean = true,
     val mediaVolume: Int = 50,
     val mediaPlaying: Boolean = false,
-    val ringerMode: Int = AudioManager.RINGER_MODE_NORMAL
+    val ringerMode: Int = AudioManager.RINGER_MODE_NORMAL,
+    /** Wi-Fi é a rede ativa. */
+    val wifiOn: Boolean = false,
+    /** Força do sinal Wi-Fi 0..100 (0 sem Wi-Fi). */
+    val wifiLevel: Int = 0,
+    /** Há rede com internet validada (Wi-Fi ou dados). */
+    val online: Boolean = false
 )
 
 object EnvProvider {
     private val _env = MutableStateFlow(Env())
     val env: StateFlow<Env> = _env
     fun update(f: (Env) -> Env) { _env.value = f(_env.value) }
+
+    /**
+     * Lê a rede ativa sem permissão de localização: tipo de transporte e `signalStrength` (RSSI em dBm
+     * no Wi-Fi). -100 dBm ou menos = 0 %, -55 dBm ou mais = 100 %. Retorna true se algo mudou.
+     */
+    fun refreshNetwork(ctx: Context): Boolean {
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        val caps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+        val wifi = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+        val online = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        val level = if (!wifi) 0 else {
+            val rssi = caps?.signalStrength ?: android.net.NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED
+            if (rssi == android.net.NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED) 100
+            else (((rssi + 100).coerceIn(0, 45)) * 100 / 45)
+        }
+        val old = _env.value
+        if (old.wifiOn == wifi && old.wifiLevel == level && old.online == online) return false
+        _env.value = old.copy(wifiOn = wifi, wifiLevel = level, online = online)
+        return true
+    }
 
     fun refreshBattery(ctx: Context): Boolean {
         val i = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
