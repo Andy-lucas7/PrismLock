@@ -66,6 +66,9 @@ object Dynamic {
         base["dayprog"] = secs / 864.0
         base["hourprog"] = (now.minute * 60 + now.second) / 36.0
         base["locked"] = if (env.locked) 1.0 else 0.0
+        base["wifi"] = env.wifiLevel.toDouble()
+        base["wifion"] = if (env.wifiOn) 1.0 else 0.0
+        base["online"] = if (env.online) 1.0 else 0.0
         base["pi"] = Math.PI
         globals.forEach { (k, v) ->
             v.toDoubleOrNull()?.let { base[k.lowercase()] = it }
@@ -140,6 +143,7 @@ object Dynamic {
             t == "cond" -> weatherText(env.weatherCode)
             t == "alarm" -> env.alarm.ifEmpty { "--:--" }
             t == "steps" -> env.steps.toString()
+            t == "wifi" -> env.wifiLevel.toString()
             t == "dayprog" -> (v()["dayprog"] ?: 0.0).toInt().toString()
             else -> {
                 globals[t.trim().lowercase()]?.let { gVal ->

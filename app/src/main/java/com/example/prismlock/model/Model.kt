@@ -10,7 +10,7 @@ import kotlin.math.roundToInt
 @Serializable enum class Fill { SOLID, GRADIENT, ADAPTIVE, GLASS, CRYSTAL, HOLLOW }
 @Serializable enum class GradientKind { LINEAR, RADIAL, SWEEP }
 @Serializable enum class Anchor { TOP_LEFT, TOP_CENTER, TOP_RIGHT, CENTER_LEFT, CENTER, CENTER_RIGHT, BOTTOM_LEFT, BOTTOM_CENTER, BOTTOM_RIGHT }
-@Serializable enum class ShapeKind { RECT, CIRCLE, LINE, BAR, RING }
+@Serializable enum class ShapeKind { RECT, CIRCLE, LINE, BAR, RING, SIGNAL }
 @Serializable enum class Dir { VERTICAL, HORIZONTAL }
 @Serializable enum class Align { START, CENTER, END }
 @Serializable enum class MotionAxes { BOTH, HORIZONTAL, VERTICAL }
@@ -147,6 +147,8 @@ data class LayerNode(
     val corner: Float = 40f,
     val value: String = "bat",
     val trackColor: Int = 0x40FFFFFF,
+    /** Número de barras do componente Sinal (2..8). */
+    val segments: Int = 5,
     val icon: String = "weather",
     val svgData: List<String> = emptyList(),
     val svgW: Float = 24f,

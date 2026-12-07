@@ -511,7 +511,7 @@ internal fun ContentTab(
                 )
             }
             LayerType.SHAPE -> {
-                if (node.shape == ShapeKind.BAR || node.shape == ShapeKind.RING) {
+                if (node.shape == ShapeKind.BAR || node.shape == ShapeKind.RING || node.shape == ShapeKind.SIGNAL) {
                     StudioSection(
                         title = "Dado de Progresso (${shapeLabel(node.shape)})",
                         summary = node.value,
@@ -526,10 +526,27 @@ internal fun ContentTab(
                         QuickPresetRow(
                             items = listOf(
                                 "Bateria" to { update { it.copy(value = "\$bi(level)\$") }; onSaveFinished() },
+                                "Wi-Fi" to { update { it.copy(value = "\$si(wifi)\$") }; onSaveFinished() },
+                                "Volume" to { update { it.copy(value = "\$si(volm)\$") }; onSaveFinished() },
                                 "Dia %" to { update { it.copy(value = "dayprog") }; onSaveFinished() },
                                 "Hora %" to { update { it.copy(value = "hourprog") }; onSaveFinished() }
                             )
                         )
+                        if (node.shape == ShapeKind.SIGNAL) {
+                            PrecisionSliderField(
+                                "Barras",
+                                node.segments.toFloat(),
+                                com.example.prismlock.engine.SignalBars.MIN_SEGMENTS.toFloat()..com.example.prismlock.engine.SignalBars.MAX_SEGMENTS.toFloat(),
+                                "",
+                                0,
+                                onSaveFinished
+                            ) { v -> update { it.copy(segments = v.roundToInt()) } }
+                            Text(
+                                text = "Mais largo que alto: barras verticais. Mais alto que largo: linhas horizontais empilhadas.",
+                                fontSize = 10.sp,
+                                color = PrismColors.MutedZinc
+                            )
+                        }
                         if (node.shape == ShapeKind.RING) {
                             PrecisionSliderField("Espessura Anel", node.strokeWidth.coerceAtLeast(2f), 2f..48f, "px", 0, onSaveFinished) { v ->
                                 update { it.copy(strokeWidth = v) }

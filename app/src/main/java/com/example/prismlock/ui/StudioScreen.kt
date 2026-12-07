@@ -253,6 +253,7 @@ internal fun shapeLabel(s: ShapeKind): String = when (s) {
     ShapeKind.LINE -> "Linha"
     ShapeKind.BAR -> "Barra"
     ShapeKind.RING -> "Anel"
+    ShapeKind.SIGNAL -> "Sinal"
 }
 
 internal fun dirLabel(d: Dir): String = when (d) {
