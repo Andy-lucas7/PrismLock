@@ -740,7 +740,7 @@ fun StudioScreen(
                     val contextPills = listOf(
                         ProjectContextPanel.BACKGROUND_3D to (if (project.isWidget) "Formato & Fundo" else "Fundo & 3D"),
                         ProjectContextPanel.GLOBALS to (if (project.globals.isEmpty()) "Globais (\$gv)" else "Globais (${project.globals.size})"),
-                        ProjectContextPanel.WEATHER_AUTOMATION to "Clima & Automação"
+                        ProjectContextPanel.WEATHER_AUTOMATION to "Clima"
                     )
                     contextPills.forEach { (panel, pillLabel) ->
                         val activePill = activeContextPanel == panel
@@ -827,7 +827,7 @@ fun StudioScreen(
                                     text = when (panel) {
                                         ProjectContextPanel.BACKGROUND_3D -> if (project.isWidget) "Formato & Wallpaper do Widget" else "Fundo, Carrossel & Profundidade 3D"
                                         ProjectContextPanel.GLOBALS -> "Variáveis Globais (\$gv)"
-                                        ProjectContextPanel.WEATHER_AUTOMATION -> "Clima & Automação do Projeto"
+                                        ProjectContextPanel.WEATHER_AUTOMATION -> "Clima e localização"
                                     },
                                     color = PrismColors.PureWhite,
                                     fontSize = 12.sp,
@@ -891,11 +891,9 @@ fun StudioScreen(
                                         onCommitProject = onCommitProject,
                                         onSaveFinished = onFlushSave
                                     )
-                                    ProjectContextPanel.WEATHER_AUTOMATION -> WeatherAutomationContextPanel(
+                                    ProjectContextPanel.WEATHER_AUTOMATION -> WeatherContextPanel(
                                         project = project,
-                                        onStage = onStageProject,
-                                        onCommit = onCommitProject,
-                                        onSaveFinished = onFlushSave
+                                        onCommit = onCommitProject
                                     )
                                 }
                             }

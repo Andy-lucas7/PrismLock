@@ -156,7 +156,7 @@ object FxDocs {
             id = "wi",
             group = "Clima e sol",
             signature = "wi(info)",
-            summary = "Clima da cidade configurada em Clima & Automação.",
+            summary = "Clima da cidade configurada na aba Clima.",
             options = listOf(
                 Option("temp", "temperatura em °C"),
                 Option("cond", "condição em texto"),
