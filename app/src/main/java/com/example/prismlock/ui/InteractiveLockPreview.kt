@@ -153,6 +153,8 @@ fun InteractiveLockPreview(
     allowTiltDrag: Boolean = false,
     multiIds: Set<String> = emptySet(),
     onToggleMulti: (String) -> Unit = {},
+    /** Modo "Selecionar vários": um toque num item entra ou sai da seleção, sem precisar segurar. */
+    multiSelectMode: Boolean = false,
     probe: CanvasProbe = remember { CanvasProbe() },
     modifier: Modifier = Modifier
 ) {
@@ -213,6 +215,7 @@ fun InteractiveLockPreview(
     var dragBottom by remember(project.id) { mutableFloatStateOf(0f) }
     val currentMulti by rememberUpdatedState(multiIds)
     val currentOnToggleMulti by rememberUpdatedState(onToggleMulti)
+    val currentMultiMode by rememberUpdatedState(multiSelectMode)
     var activeDraggingLayerId by remember(project.id) { mutableStateOf<String?>(null) }
     val currentActiveDragId by rememberUpdatedState(activeDraggingLayerId)
     val currentOnUpdateLayer by rememberUpdatedState(onUpdateLayer)
@@ -479,7 +482,7 @@ fun InteractiveLockPreview(
                                     totalPan += pan
                                     if (!movedPastSlop && totalPan.getDistance() > touchSlop) {
                                         movedPastSlop = true
-                                        if (picked != null && !longPressed && picked.id !in currentMulti) currentOnSelectLayer(picked.id)
+                                        if (picked != null && !longPressed && !currentMultiMode && picked.id !in currentMulti) currentOnSelectLayer(picked.id)
                                         if (lockedDragId != null) isCanvasGestureActive = true
                                     }
                                     val dragId = lockedDragId
@@ -556,7 +559,10 @@ fun InteractiveLockPreview(
                                 } else {
                                     currentOnSelectLayer(picked?.id)
                                 }
-                            } else {
+                            } else if (currentMultiMode && picked != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                currentOnToggleMulti(rootId ?: picked.id)
+                            } else if (!currentMultiMode) {
                                 currentOnSelectLayer(picked?.id)
                             }
                         } else {

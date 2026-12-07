@@ -192,9 +192,6 @@ internal fun BackgroundContextPanel(
     onPickImageFile: () -> Unit = {},
     onClearWallpaper: () -> Unit,
     onBokehDragStateChange: (Boolean) -> Unit = {},
-    liveSensorPreview: Boolean = false,
-    onToggleLiveSensorPreview: () -> Unit = {},
-    onTestUnlock: () -> Unit = {},
     onApplyWallpaper: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -466,20 +463,6 @@ internal fun BackgroundContextPanel(
         }
 
         if (!project.isWidget) {
-            UnlockStyleSection(project = project, onCommit = onCommit, onTest = onTestUnlock)
-            Motion3DControlSection(
-                project = project,
-                hasSubject3d = project.depth && project.layers.any { it.type == LayerType.DEPTH && !it.hidden },
-                liveSensorPreview = liveSensorPreview,
-                onToggleLiveSensorPreview = onToggleLiveSensorPreview,
-                onStage = onStage,
-                onCommit = onCommit,
-                onSaveFinished = onSaveFinished,
-                switchColors = switchColors
-            )
-        }
-
-        if (!project.isWidget) {
             StudioSection(
                 title = "Regras do Carrossel de Wallpapers",
                 summary = if (project.intervalMin > 0) "A cada ${project.intervalMin}m" else "Automático",
@@ -530,7 +513,7 @@ internal fun BackgroundContextPanel(
 }
 
 @Composable
-internal fun WeatherContextPanel(
+internal fun WeatherLocationSection(
     project: Project,
     onCommit: (Project) -> Unit
 ) {
@@ -559,7 +542,16 @@ internal fun WeatherContextPanel(
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    StudioSection(
+        title = "Local do clima",
+        summary = project.city.ifBlank { "Não definido" },
+        initiallyExpanded = project.city.isBlank()
+    ) {
+        Text(
+            "Cidade usada por \$wi(...)\$ nas fórmulas de clima.",
+            fontSize = 11.sp,
+            color = PrismColors.MutedZinc
+        )
         FocusedFieldTrigger(
             label = "Cidade (Clima Open-Meteo)",
             value = cityInput,
@@ -602,5 +594,37 @@ internal fun WeatherContextPanel(
                 }
             }
         )
+    }
+}
+
+/** Movimento da tela de bloqueio: parallax/3D pelo sensor e a animação ao desbloquear. */
+@Composable
+internal fun MotionContextPanel(
+    project: Project,
+    onStage: (Project) -> Unit,
+    onCommit: (Project) -> Unit,
+    onSaveFinished: () -> Unit,
+    liveSensorPreview: Boolean,
+    onToggleLiveSensorPreview: () -> Unit,
+    onTestUnlock: () -> Unit
+) {
+    val switchColors = SwitchDefaults.colors(
+        checkedThumbColor = PrismColors.PureBlack,
+        checkedTrackColor = PrismColors.PureWhite,
+        uncheckedThumbColor = PrismColors.MutedZinc,
+        uncheckedTrackColor = PrismColors.TrackZinc
+    )
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Motion3DControlSection(
+            project = project,
+            hasSubject3d = project.depth && project.layers.any { it.type == LayerType.DEPTH && !it.hidden },
+            liveSensorPreview = liveSensorPreview,
+            onToggleLiveSensorPreview = onToggleLiveSensorPreview,
+            onStage = onStage,
+            onCommit = onCommit,
+            onSaveFinished = onSaveFinished,
+            switchColors = switchColors
+        )
+        UnlockStyleSection(project = project, onCommit = onCommit, onTest = onTestUnlock)
     }
 }

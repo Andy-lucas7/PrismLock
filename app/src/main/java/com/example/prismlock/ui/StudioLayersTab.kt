@@ -303,7 +303,8 @@ internal fun LayersTab(
     onAdded: (String) -> Unit,
     onOpenPresets: () -> Unit,
     onImportSvg: () -> Unit,
-    probe: CanvasProbe
+    probe: CanvasProbe,
+    multiMode: Boolean = false
 ) {
     val ctx = LocalContext.current
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -312,7 +313,7 @@ internal fun LayersTab(
     var collapsed by remember(project.id) { mutableStateOf(setOf<String>()) }
     val rows = remember(project.layers, collapsed) { project.layers.panelRows(collapsed) }
     val globalsMap = remember(project.globals) { project.globalsMap() }
-    val multiActive = multiIds.size > 1
+    val multiActive = multiMode || multiIds.size > 1
     val listState = rememberLazyListState()
     var draggingId by remember(project.id) { mutableStateOf<String?>(null) }
     var dragOffset by remember(project.id) { mutableFloatStateOf(0f) }
@@ -418,7 +419,8 @@ internal fun LayersTab(
             enter = fadeIn(PrismMotion.fastTween()) + slideInVertically(PrismMotion.fastTween()) { -it / 2 },
             exit = fadeOut(PrismMotion.fastTween()) + slideOutVertically(PrismMotion.fastTween()) { -it / 2 }
         ) {
-            val sel = remember(multiIds, project.layers) { project.layers.topLevelOf(multiIds) }
+            val picked = if (multiIds.isEmpty()) setOfNotNull(selectedId) else multiIds
+            val sel = remember(picked, project.layers) { project.layers.topLevelOf(picked) }
             val allHidden = sel.isNotEmpty() && sel.all { project.layers.find(it)?.hidden == true }
             val allLocked = sel.isNotEmpty() && sel.all { project.layers.find(it)?.locked == true }
             Row(
@@ -432,7 +434,7 @@ internal fun LayersTab(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text("${multiIds.size} selecionados", color = PrismColors.PureWhite, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (picked.isEmpty()) "Toque nos itens" else "${picked.size} selecionado${if (picked.size > 1) "s" else ""}", color = PrismColors.PureWhite, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.width(4.dp))
                 BulkAction("Agrupar", MIcons.Rounded.ViewAgenda) {
                     val norm = probe.normBoxes()
@@ -480,7 +482,7 @@ internal fun LayersTab(
             items(rows, key = { it.node.id }) { row ->
                 val node = row.node
                 val sel = node.id == selectedId
-                val inMulti = node.id in multiIds
+                val inMulti = if (multiIds.isEmpty()) multiMode && node.id == selectedId else node.id in multiIds
                 val dragging = draggingId == node.id
                 val isDropTarget = dropId == node.id && draggingId != null
                 val isFrontOfSubject = depthActiveInList && node.type != LayerType.DEPTH && row.depth == 0 && project.layers.isAboveSubject(node.id)

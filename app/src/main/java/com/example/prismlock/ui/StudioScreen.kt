@@ -53,6 +53,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.NoteAdd
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -66,7 +67,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LibraryAddCheck
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -76,7 +77,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TextFields
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.Visibility
@@ -107,7 +107,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.runtime.LaunchedEffect
@@ -196,10 +195,11 @@ private enum class StudioTab(val label: String) {
     POSITION_TOUCH("Posição & Toque")
 }
 
+/** Ajustes do projeto inteiro, separados das abas do item selecionado. */
 private enum class ProjectContextPanel {
-    BACKGROUND_3D,
-    GLOBALS,
-    WEATHER_AUTOMATION
+    BACKGROUND,
+    MOTION,
+    DATA
 }
 
 internal fun anchorLabel(a: Anchor): String = when (a) {
@@ -332,13 +332,14 @@ fun StudioScreen(
     val ctx = LocalContext.current
     var tab by remember(project.id) { mutableStateOf(StudioTab.LAYERS) }
     var activeContextPanel by remember(project.id) { mutableStateOf<ProjectContextPanel?>(null) }
-    var sheetExpanded by remember(project.id) { mutableStateOf(true) }
     var fullView by remember(project.id) { mutableStateOf(false) }
+    var multiMode by remember(project.id) { mutableStateOf(false) }
+    var showDictionary by remember(project.id) { mutableStateOf(false) }
     val unlockAnim = remember(project.id) { androidx.compose.animation.core.Animatable(0f) }
     val unlockTestScope = rememberCoroutineScope()
     val unlockAnimating by remember(unlockAnim) { androidx.compose.runtime.derivedStateOf { unlockAnim.value > 0f } }
-    var fullViewHint by remember(project.id) { mutableIntStateOf(0) }
     androidx.activity.compose.BackHandler(enabled = fullView) { fullView = false }
+    androidx.activity.compose.BackHandler(enabled = multiMode && !fullView) { multiMode = false }
     val hostView = androidx.compose.ui.platform.LocalView.current
     DisposableEffect(fullView) {
         val window = (hostView.context as? android.app.Activity)?.window
@@ -378,7 +379,7 @@ fun StudioScreen(
     val previewMotionSource = remember(ctx) { com.example.prismlock.wallpaper.MotionSource(ctx) }
     val liveMotionOffset by previewMotionSource.offset.collectAsState()
     val sensorActiveNow = !project.isWidget && project.motion.enabled && liveSensorPreview &&
-        activeContextPanel == ProjectContextPanel.BACKGROUND_3D
+        activeContextPanel == ProjectContextPanel.MOTION
     DisposableEffect(sensorActiveNow, project.motion) {
         if (sensorActiveNow) {
             previewMotionSource.start(project.motion)
@@ -434,7 +435,7 @@ fun StudioScreen(
                 InteractiveLockPreview(
                     renderer = renderer,
                     project = project,
-                    selectedId = if (fullView) null else selectedId,
+                    selectedId = selectedId,
                     bgBitmap = bgBitmap,
                     depthBitmap = depthBitmap,
                     activePreviewUri = activePreviewUri,
@@ -449,6 +450,7 @@ fun StudioScreen(
                     blurRefreshTick = blurRefreshTick,
                     multiIds = multiIds,
                     onToggleMulti = toggleMulti,
+                    multiSelectMode = multiMode,
                     probe = canvasProbe,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -465,7 +467,7 @@ fun StudioScreen(
             InteractiveLockPreview(
                 renderer = renderer,
                 project = project,
-                selectedId = if (fullView) null else selectedId,
+                selectedId = selectedId,
                 bgBitmap = bgBitmap,
                 depthBitmap = depthBitmap,
                 activePreviewUri = activePreviewUri,
@@ -480,16 +482,26 @@ fun StudioScreen(
                 blurRefreshTick = blurRefreshTick,
                 multiIds = multiIds,
                 onToggleMulti = toggleMulti,
+                multiSelectMode = multiMode,
                 probe = canvasProbe,
                 motionNormX = if (sensorActiveNow) liveMotionOffset.first else 0f,
                 motionNormY = if (sensorActiveNow) liveMotionOffset.second else 0f,
-                allowTiltDrag = !project.isWidget && project.motion.enabled && activeContextPanel == ProjectContextPanel.BACKGROUND_3D,
+                allowTiltDrag = !project.isWidget && project.motion.enabled && activeContextPanel == ProjectContextPanel.MOTION,
                 modifier = Modifier.fillMaxSize().unlockPreviewTransform(project.unlockStyle) { unlockAnim.value }
             )
         }
 
         if (fullView) {
-            FullViewOverlay(hintKey = fullViewHint, onTap = { fullViewHint++ }, onExit = { fullView = false })
+            FullViewControls(
+                canUndo = canUndo,
+                canRedo = canRedo,
+                onUndo = onUndo,
+                onRedo = onRedo,
+                multiMode = multiMode,
+                onToggleMultiMode = { multiMode = !multiMode },
+                onExit = { fullView = false },
+                modifier = Modifier.align(Alignment.TopEnd).graphicsLayer { alpha = chromeAlpha }
+            )
         }
 
         // Floating monochrome TopBar with subtle dark gradient scrim
@@ -625,19 +637,7 @@ fun StudioScreen(
                         )
                     }
 
-                    IconButton(
-                        onClick = { sheetExpanded = !sheetExpanded },
-                        modifier = Modifier
-                            .size(40.dp)
-                            .frostedChrome(shape = CircleShape, elevation = 8.dp)
-                    ) {
-                        Icon(
-                            if (sheetExpanded) MIcons.Rounded.KeyboardArrowDown else MIcons.Rounded.Tune,
-                            contentDescription = if (sheetExpanded) "Recolher painel" else "Abrir painel",
-                            tint = PrismColors.PureWhite,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                    MultiSelectToggle(active = multiMode, count = multiIds.size, onClick = { multiMode = !multiMode })
 
                     Box {
                         IconButton(
@@ -710,7 +710,7 @@ fun StudioScreen(
 
         // Bottom Frosted Monochrome Inspector Sheet
         AnimatedVisibility(
-            visible = sheetExpanded && !fullView,
+            visible = !fullView,
             enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
             modifier = Modifier
@@ -737,11 +737,11 @@ fun StudioScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val contextPills = listOf(
-                        ProjectContextPanel.BACKGROUND_3D to (if (project.isWidget) "Formato & Fundo" else "Fundo & 3D"),
-                        ProjectContextPanel.GLOBALS to (if (project.globals.isEmpty()) "Globais (\$gv)" else "Globais (${project.globals.size})"),
-                        ProjectContextPanel.WEATHER_AUTOMATION to "Clima"
-                    )
+                    val contextPills = buildList {
+                        add(ProjectContextPanel.BACKGROUND to (if (project.isWidget) "Formato e fundo" else "Fundo"))
+                        if (!project.isWidget) add(ProjectContextPanel.MOTION to "Movimento")
+                        add(ProjectContextPanel.DATA to (if (project.globals.isEmpty()) "Dados" else "Dados (${project.globals.size})"))
+                    }
                     contextPills.forEach { (panel, pillLabel) ->
                         val activePill = activeContextPanel == panel
                         Box(
@@ -769,6 +769,19 @@ fun StudioScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0x16FFFFFF))
+                            .border(1.dp, PrismColors.GlassBorder, RoundedCornerShape(12.dp))
+                            .clickable { showDictionary = true }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(MIcons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = PrismColors.PureWhite, modifier = Modifier.size(14.dp))
+                        Text("ƒx", color = PrismColors.PureWhite, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 HorizontalDivider(color = PrismColors.GlassBorder)
@@ -825,9 +838,9 @@ fun StudioScreen(
                             ) {
                                 Text(
                                     text = when (panel) {
-                                        ProjectContextPanel.BACKGROUND_3D -> if (project.isWidget) "Formato & Wallpaper do Widget" else "Fundo, Carrossel & Profundidade 3D"
-                                        ProjectContextPanel.GLOBALS -> "Variáveis Globais (\$gv)"
-                                        ProjectContextPanel.WEATHER_AUTOMATION -> "Clima e localização"
+                                        ProjectContextPanel.BACKGROUND -> if (project.isWidget) "Formato e fundo do widget" else "Fundo: mídia, carrossel e profundidade"
+                                        ProjectContextPanel.MOTION -> "Movimento: parallax 3D e desbloqueio"
+                                        ProjectContextPanel.DATA -> "Dados das fórmulas: variáveis e local"
                                     },
                                     color = PrismColors.PureWhite,
                                     fontSize = 12.sp,
@@ -848,7 +861,7 @@ fun StudioScreen(
                             }
                             Box(Modifier.weight(1f).fillMaxWidth()) {
                                 when (panel) {
-                                    ProjectContextPanel.BACKGROUND_3D -> BackgroundContextPanel(
+                                    ProjectContextPanel.BACKGROUND -> BackgroundContextPanel(
                                         project = project,
                                         activePreviewUri = activePreviewUri,
                                         onStage = onStageProject,
@@ -861,6 +874,13 @@ fun StudioScreen(
                                         onPickImageFile = onPickImageFile,
                                         onClearWallpaper = onClearWallpaper,
                                         onBokehDragStateChange = onBokehDragStateChange,
+                                        onApplyWallpaper = onApply
+                                    )
+                                    ProjectContextPanel.MOTION -> MotionContextPanel(
+                                        project = project,
+                                        onStage = onStageProject,
+                                        onCommit = onCommitProject,
+                                        onSaveFinished = onFlushSave,
                                         liveSensorPreview = liveSensorPreview,
                                         onToggleLiveSensorPreview = { liveSensorPreview = !liveSensorPreview },
                                         onTestUnlock = {
@@ -876,10 +896,9 @@ fun StudioScreen(
                                                 kotlinx.coroutines.delay(450)
                                                 unlockAnim.animateTo(0f, tween(PrismMotion.Duration.BASE))
                                             }
-                                        },
-                                        onApplyWallpaper = onApply
+                                        }
                                     )
-                                    ProjectContextPanel.GLOBALS -> GlobalsTab(
+                                    ProjectContextPanel.DATA -> GlobalsTab(
                                         project = project,
                                         wallPalette = wallPalette,
                                         onSelectLayer = {
@@ -889,11 +908,8 @@ fun StudioScreen(
                                         onUpdateLayer = onUpdateLayer,
                                         onStageProject = onStageProject,
                                         onCommitProject = onCommitProject,
-                                        onSaveFinished = onFlushSave
-                                    )
-                                    ProjectContextPanel.WEATHER_AUTOMATION -> WeatherContextPanel(
-                                        project = project,
-                                        onCommit = onCommitProject
+                                        onSaveFinished = onFlushSave,
+                                        header = { WeatherLocationSection(project = project, onCommit = onCommitProject) }
                                     )
                                 }
                             }
@@ -926,12 +942,16 @@ fun StudioScreen(
                                 multiIds = multiIds,
                                 onSelect = selectSingle,
                                 onToggleMulti = toggleMulti,
-                                onClearMulti = { multiIdsRaw = emptySet() },
+                                onClearMulti = {
+                                    multiIdsRaw = emptySet()
+                                    multiMode = false
+                                },
                                 onCommit = onCommitProject,
                                 onAdded = { tab = StudioTab.CONTENT },
                                 onOpenPresets = { showPresetsModal = true },
                                 onImportSvg = onImportSvg,
-                                probe = canvasProbe
+                                probe = canvasProbe,
+                                multiMode = multiMode
                             )
                             StudioTab.CONTENT -> ContentTab(
                                 node = selected,
@@ -998,7 +1018,7 @@ fun StudioScreen(
                                 onTogglePreviewLocked = { previewLocked = !previewLocked },
                                 onToggleTestTouch = { testTouchMode = !testTouchMode },
                                 onTestAction = ::runLayerTouch,
-                                onOpenGlobalsPanel = { activeContextPanel = ProjectContextPanel.GLOBALS },
+                                onOpenGlobalsPanel = { activeContextPanel = ProjectContextPanel.DATA },
                                 onSelectLayer = onSelectLayer,
                                 onCommit = onCommitProject,
                                 update = onUpdateSelected,
@@ -1012,6 +1032,27 @@ fun StudioScreen(
         }
 
         // Rename Current Screen dialog
+        if (showDictionary) {
+            val selectedText = selected?.takeIf { it.type == LayerType.TEXT }
+            FxDictionaryDialog(
+                env = env,
+                globals = globalsMap,
+                onInsert = { snippet ->
+                    if (selectedText != null) {
+                        onUpdateSelected { it.copy(text = it.text + snippet) }
+                        onFlushSave()
+                        Toast.makeText(ctx, "Inserido em \"${selectedText.name}\"", Toast.LENGTH_SHORT).show()
+                    } else {
+                        ctx.getSystemService(android.content.ClipboardManager::class.java)
+                            ?.setPrimaryClip(android.content.ClipData.newPlainText("ƒx", snippet))
+                        Toast.makeText(ctx, "Copiado. Selecione um texto para inserir direto.", Toast.LENGTH_SHORT).show()
+                    }
+                    showDictionary = false
+                },
+                onDismiss = { showDictionary = false }
+            )
+        }
+
         if (showRenameDialog) {
             FocusedInputDialog(
                 title = "Renomear Tela",
@@ -1130,44 +1171,87 @@ fun StudioScreen(
 
 
 /** Camada por cima do preview na visualização completa: bloqueia edição e mostra como sair. */
+/** Controles da tela cheia: a tela continua editável (tocar, arrastar, pinçar); só a interface some. */
 @Composable
-private fun FullViewOverlay(hintKey: Int, onTap: () -> Unit, onExit: () -> Unit) {
-    var showHint by remember { mutableStateOf(true) }
-    LaunchedEffect(hintKey) {
-        showHint = true
-        kotlinx.coroutines.delay(2600)
-        showHint = false
-    }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { onTap() },
-                    onDoubleTap = { onExit() }
-                )
-            }
+private fun FullViewControls(
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    multiMode: Boolean,
+    onToggleMultiMode: () -> Unit,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .statusBarsPadding()
+            .padding(10.dp)
+            .frostedChrome(shape = RoundedCornerShape(22.dp), elevation = 10.dp)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        AnimatedVisibility(
-            visible = showHint,
-            enter = fadeIn(PrismMotion.fastTween()),
-            exit = fadeOut(PrismMotion.baseTween()),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 28.dp)
+        IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(38.dp)) {
+            Icon(MIcons.AutoMirrored.Rounded.Undo, "Desfazer", tint = if (canUndo) PrismColors.PureWhite else PrismColors.MutedZinc, modifier = Modifier.size(18.dp))
+        }
+        IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(38.dp)) {
+            Icon(MIcons.AutoMirrored.Rounded.Redo, "Refazer", tint = if (canRedo) PrismColors.PureWhite else PrismColors.MutedZinc, modifier = Modifier.size(18.dp))
+        }
+        IconButton(
+            onClick = onToggleMultiMode,
+            modifier = Modifier.size(38.dp).background(if (multiMode) PrismColors.PureWhite else Color.Transparent, CircleShape)
         ) {
-            Row(
-                Modifier
-                    .frostedChrome(shape = RoundedCornerShape(22.dp), elevation = 10.dp)
-                    .clickable(onClick = onExit)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(MIcons.Rounded.FullscreenExit, null, tint = PrismColors.PureWhite, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Sair · ou toque duas vezes", color = PrismColors.PureWhite, fontSize = 12.sp)
-            }
+            Icon(MIcons.Rounded.LibraryAddCheck, "Selecionar vários", tint = if (multiMode) PrismColors.PureBlack else PrismColors.PureWhite, modifier = Modifier.size(18.dp))
+        }
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onExit)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(MIcons.Rounded.FullscreenExit, null, tint = PrismColors.PureWhite, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Sair", color = PrismColors.PureWhite, fontSize = 12.sp)
+        }
+    }
+}
+
+/** Liga o modo "Selecionar vários": cada toque na tela ou na lista entra/sai da seleção. */
+@Composable
+private fun MultiSelectToggle(active: Boolean, count: Int, onClick: () -> Unit) {
+    Box {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .size(40.dp)
+                .frostedChrome(
+                    shape = CircleShape,
+                    elevation = 8.dp,
+                    borderColor = if (active) PrismColors.PureWhite else PrismColors.GlassBorder
+                )
+                .background(if (active) PrismColors.PureWhite else Color.Transparent, CircleShape)
+        ) {
+            Icon(
+                MIcons.Rounded.LibraryAddCheck,
+                contentDescription = if (active) "Sair da seleção múltipla" else "Selecionar vários",
+                tint = if (active) PrismColors.PureBlack else PrismColors.PureWhite,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        if (count > 1) {
+            Text(
+                "$count",
+                color = PrismColors.PureBlack,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .clip(CircleShape)
+                    .background(PrismColors.PureWhite)
+                    .border(1.dp, PrismColors.PureBlack, CircleShape)
+                    .padding(horizontal = 4.dp)
+            )
         }
     }
 }

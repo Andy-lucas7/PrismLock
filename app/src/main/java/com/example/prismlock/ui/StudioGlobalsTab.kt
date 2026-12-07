@@ -199,7 +199,8 @@ internal fun GlobalsTab(
     onUpdateLayer: (String, (LayerNode) -> LayerNode) -> Unit,
     onStageProject: (Project) -> Unit,
     onCommitProject: (Project) -> Unit,
-    onSaveFinished: () -> Unit
+    onSaveFinished: () -> Unit,
+    header: @Composable () -> Unit = {}
 ) {
     var createPresetType by remember { mutableStateOf<GlobalType?>(null) }
     var editingTextGlobal by remember { mutableStateOf<GlobalVar?>(null) }
@@ -215,6 +216,7 @@ internal fun GlobalsTab(
     )
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        header()
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
