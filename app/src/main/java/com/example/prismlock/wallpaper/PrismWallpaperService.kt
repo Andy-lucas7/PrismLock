@@ -65,6 +65,8 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class PrismWallpaperService : WallpaperService() {
     companion object {
+        /** Pedido do widget (mesmo app, outro processo) para avançar o carrossel de fundos. */
+        const val ACTION_NEXT_WALLPAPER = "com.example.prismlock.ACTION_NEXT_WALLPAPER"
         /** Idle time before the presenter is stopped so HWUI can drop its GPU context. */
         private const val PRESENTER_IDLE_MS = 1500L
         /** Time invisible before every RAM/GPU cache is dropped. */
@@ -180,6 +182,7 @@ class PrismWallpaperService : WallpaperService() {
             }
         }
         @Volatile private var isVideoActive = false
+        @Volatile private var failedVideoUri: String? = null
         @Volatile private var videoAdaptiveColor = 0xFF9AC5FF.toInt()
 
         private fun syncMotionState() {
@@ -355,6 +358,9 @@ class PrismWallpaperService : WallpaperService() {
                     // Some devices keep the engine "visible" while dozing: don't rely on onVisibilityChanged.
                     scheduleHibernate()
                 }
+                ACTION_NEXT_WALLPAPER -> {
+                    if (!isPreview) advanceWallpaper()
+                }
                 WallpaperBaker.ACTION_BAKED_READY, ProjectStore.ACTION_RELOAD_PROJECT -> {
                     scope.launchSafe {
                         project = ProjectStore.readActiveProject(this@PrismWallpaperService)
@@ -395,6 +401,7 @@ class PrismWallpaperService : WallpaperService() {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(WallpaperBaker.ACTION_BAKED_READY)
                 addAction(ProjectStore.ACTION_RELOAD_PROJECT)
+                addAction(ACTION_NEXT_WALLPAPER)
             }
             registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
 
@@ -565,13 +572,7 @@ class PrismWallpaperService : WallpaperService() {
                         val now = SystemClock.uptimeMillis()
                         if (now - lastTapMs in 50L..320L) {
                             lastTapMs = 0L
-                            if (nextWallpaperJob?.isActive != true) {
-                                nextWallpaperJob = scope.launchSafe {
-                                    loadWallpaperAndMask(advance = true, checkInterval = false)
-                                    ensureBakedMinuteScene(force = true)
-                                    if (surfaceVisible && isVisible && isCurrentEngine()) drawOnce()
-                                }
-                            }
+                            advanceWallpaper()
                         } else {
                             lastTapMs = now
                         }
@@ -645,15 +646,7 @@ class PrismWallpaperService : WallpaperService() {
                         if (surfaceVisible && isVisible && isCurrentEngine()) drawOnce()
                     }
                 },
-                onNextWallpaper = {
-                    if (nextWallpaperJob?.isActive != true) {
-                        nextWallpaperJob = scope.launchSafe {
-                            loadWallpaperAndMask(advance = true, checkInterval = false)
-                            ensureBakedMinuteScene(force = true)
-                            if (surfaceVisible && isVisible && isCurrentEngine()) drawOnce()
-                        }
-                    }
-                }
+                onNextWallpaper = { advanceWallpaper() }
             ).also {
                 scope.launchSafe {
                     delay(120L)
@@ -734,7 +727,10 @@ class PrismWallpaperService : WallpaperService() {
 
         private fun ensureVideoRenderer(): VideoWallpaperRenderer {
             videoRenderer?.let { return it }
-            return VideoWallpaperRenderer(this@PrismWallpaperService) {
+            return VideoWallpaperRenderer(
+                context = this@PrismWallpaperService,
+                onPlaybackError = { _, _ -> mainHandler.post { onVideoPlaybackFailed() } }
+            ) {
                 if (frameDrawPending.compareAndSet(false, true)) {
                     mainHandler.post {
                         frameDrawPending.set(false)
@@ -746,6 +742,21 @@ class PrismWallpaperService : WallpaperService() {
                     }
                 }
             }.also { videoRenderer = it }
+        }
+
+        /**
+         * Codec sem suporte ou arquivo corrompido: em vez de tela preta, cai para o quadro estático do
+         * vídeo (o mesmo bake usado no Hub) e não tenta tocar esse arquivo de novo nesta sessão.
+         */
+        private fun onVideoPlaybackFailed() {
+            if (!isCurrentEngine()) return
+            failedVideoUri = currentUri
+            isVideoActive = false
+            releaseVideoPipeline()
+            scope.launchSafe {
+                ensureBakedMinuteScene(force = true)
+                if (surfaceVisible && isVisible && isCurrentEngine()) drawOnce()
+            }
         }
 
         private fun clearAllRamCachesLocked() {
@@ -801,6 +812,16 @@ class PrismWallpaperService : WallpaperService() {
         private fun hasOnlyLockLayers(): Boolean = !homeLayersActive
 
         /** Paralaxe precisa das camadas separadas (fundo, relógio, sujeito); sem ela basta o frame completo. */
+        /** Um avanço por vez: toques repetidos enquanto o anterior carrega são ignorados. */
+        private fun advanceWallpaper() {
+            if (nextWallpaperJob?.isActive == true) return
+            nextWallpaperJob = scope.launchSafe {
+                loadWallpaperAndMask(advance = true, checkInterval = false)
+                ensureBakedMinuteScene(force = true)
+                if (surfaceVisible && isVisible && isCurrentEngine()) drawOnce()
+            }
+        }
+
         private fun needsSeparateLayers(): Boolean = project.motion.enabled && !project.isWidget
 
         private fun releaseIntermediateBakeBuffersLocked() {
@@ -894,7 +915,7 @@ class PrismWallpaperService : WallpaperService() {
             )
             if (uri != null && (uri != currentUri || bgBitmap == null)) {
                 currentUri = uri
-                val video = WallpaperCarousel.isVideoUri(this@PrismWallpaperService, uri)
+                val video = WallpaperCarousel.isVideoUri(this@PrismWallpaperService, uri) && uri != failedVideoUri
                 isVideoActive = video
                 val baked = withContext(Dispatchers.IO) {
                     WallpaperBaker.loadBakedForUri(this@PrismWallpaperService, uri, baseW, baseH)
@@ -928,7 +949,7 @@ class PrismWallpaperService : WallpaperService() {
                 }
                 cachedSceneKey = ""
             } else if (uri != null) {
-                val video = WallpaperCarousel.isVideoUri(this@PrismWallpaperService, uri)
+                val video = WallpaperCarousel.isVideoUri(this@PrismWallpaperService, uri) && uri != failedVideoUri
                 isVideoActive = video
                 if (video) {
                     depthMask = null

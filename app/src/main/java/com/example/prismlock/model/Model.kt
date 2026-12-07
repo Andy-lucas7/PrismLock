@@ -729,3 +729,18 @@ object Presets {
         "Elegante · Calendário" to ::widgetElegantCalendar
     )
 }
+
+
+/** Ações de toque que saem do PrismLock (abrir app/link): exigem confirmação ao importar pacotes de terceiros. */
+fun LayerNode.isExternalTouchAction(): Boolean =
+    touch.type == TouchActionType.OPEN_APP || touch.type == TouchActionType.OPEN_URL
+
+fun Project.externalTouchLayers(): List<LayerNode> =
+    layers.flatten().map { it.first }.filter { it.isExternalTouchAction() }
+
+private fun LayerNode.withoutExternalTouch(): LayerNode {
+    val self = if (isExternalTouchAction()) copy(touch = TouchAction()) else this
+    return if (self.children.isEmpty()) self else self.copy(children = self.children.map { it.withoutExternalTouch() })
+}
+
+fun Project.withoutExternalTouchActions(): Project = copy(layers = layers.map { it.withoutExternalTouch() })

@@ -275,13 +275,13 @@ object PrismPackageManager {
                                     rel == "bundle.json" || rel.endsWith("/bundle.json") -> {
                                         val bText = readBoundedBytes(zis, 2 * 1024 * 1024)?.toString(Charsets.UTF_8)
                                         if (bText != null) {
-                                            bundleManifest = runCatching { json.decodeFromString(PrismBundleManifest.serializer(), bText) }.getOrNull()
+                                            bundleManifest = runLogging("PrismPackage") { json.decodeFromString(PrismBundleManifest.serializer(), bText) }
                                         }
                                     }
                                     ("/fonts/" in "/$rel") || rel.endsWith(".ttf", true) || rel.endsWith(".otf", true) -> {
                                         val tmp = File(customFontsDir, "$fileName.tmp")
                                         val okCopy = copyBoundedToFile(zis, tmp, 32 * 1024 * 1024)
-                                        if (okCopy && runCatching { Typeface.Builder(tmp).build() }.getOrNull() != null) {
+                                        if (okCopy && runLogging("PrismPackage") { Typeface.Builder(tmp).build() } != null) {
                                             val dst = File(customFontsDir, fileName)
                                             if (!tmp.renameTo(dst)) { tmp.copyTo(dst, overwrite = true); tmp.delete() }
                                             val fontId = "custom:$fileName"
@@ -322,7 +322,7 @@ object PrismPackageManager {
                 }
 
                 val parsedProject = themeJsonText?.let {
-                    runCatching { json.decodeFromString(Project.serializer(), it).migrated() }.getOrNull()
+                    runLogging("PrismPackage") { json.decodeFromString(Project.serializer(), it).migrated() }
                 } ?: return@withContext null
 
                 assembleImportedProject(
@@ -407,7 +407,7 @@ object PrismPackageManager {
                             name == "bundle.json" -> {
                                 val bText = ctx.contentResolver.openInputStream(fileUri)?.bufferedReader()?.use { it.readText() }
                                 if (bText != null) {
-                                    bundleManifest = runCatching { json.decodeFromString(PrismBundleManifest.serializer(), bText) }.getOrNull()
+                                    bundleManifest = runLogging("PrismPackage") { json.decodeFromString(PrismBundleManifest.serializer(), bText) }
                                 }
                             }
                             ("/fonts/" in "/$rel") || name.endsWith(".ttf", true) || name.endsWith(".otf", true) -> {
@@ -415,7 +415,7 @@ object PrismPackageManager {
                                 ctx.contentResolver.openInputStream(fileUri)?.use { input ->
                                     dst.outputStream().use { output -> input.copyTo(output) }
                                 }
-                                if (runCatching { Typeface.Builder(dst).build() }.getOrNull() != null) {
+                                if (runLogging("PrismPackage") { Typeface.Builder(dst).build() } != null) {
                                     val fontId = "custom:$safeName"
                                     extractedFonts[rel] = fontId
                                     extractedFonts[safeName] = fontId
@@ -453,7 +453,7 @@ object PrismPackageManager {
             }
 
             val parsedProject = themeJsonText?.let {
-                runCatching { json.decodeFromString(Project.serializer(), it).migrated() }.getOrNull()
+                runLogging("PrismPackage") { json.decodeFromString(Project.serializer(), it).migrated() }
             } ?: return@withContext null
 
             assembleImportedProject(
@@ -485,7 +485,7 @@ object PrismPackageManager {
             bundleManifest?.isWidget == true ||
             bundleManifest?.packageType.equals("WIDGET", ignoreCase = true) ||
             baseProject.isWidget
-        val resolvedAspect = (bundleManifest?.widgetAspect?.takeIf { it > 0f } ?: baseProject.widgetAspect).coerceIn(0.6f, 4.5f)
+        val resolvedAspect = (bundleManifest?.widgetAspect?.takeIf { it > 0f } ?: baseProject.widgetAspect).coerceIn(com.example.prismlock.model.WIDGET_ASPECT_MIN, com.example.prismlock.model.WIDGET_ASPECT_MAX)
 
         val remappedLayers = baseProject.layers.map { node ->
             remapImportedLayer(
@@ -605,7 +605,7 @@ object PrismPackageManager {
         val pathPart = uriStr.substringBefore('?')
         val fromExt = File(pathPart).extension.lowercase()
         if (fromExt in setOf("png", "jpg", "jpeg", "webp", "heic", "heif", "bmp", "svg")) return fromExt
-        val mime = runCatching { ctx.contentResolver.getType(Uri.parse(uriStr)) }.getOrNull()
+        val mime = runLogging("PrismPackage") { ctx.contentResolver.getType(Uri.parse(uriStr)) }
         return MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)?.lowercase() ?: "png"
     }
 
@@ -624,7 +624,7 @@ object PrismPackageManager {
         val ext = if (extFromKey.isNotBlank()) {
             extFromKey
         } else {
-            val mime = runCatching { ctx.contentResolver.getType(Uri.parse(uriStr)) }.getOrNull()
+            val mime = runLogging("PrismPackage") { ctx.contentResolver.getType(Uri.parse(uriStr)) }
             MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)?.lowercase()
                 ?: if (WallpaperCarousel.isVideoUri(ctx, uriStr)) "mp4" else "jpg"
         }

@@ -36,6 +36,7 @@ import kotlin.math.roundToInt
  */
 class VideoWallpaperRenderer(
     private val context: Context,
+    private val onPlaybackError: (what: Int, extra: Int) -> Unit = { _, _ -> },
     private val onFrameAvailableCallback: () -> Unit
 ) {
     data class VideoFrame(
@@ -392,7 +393,11 @@ class VideoWallpaperRenderer(
                     }
                 }
             }
-            mp.setOnErrorListener { _, _, _ -> true }
+            mp.setOnErrorListener { player, what, extra ->
+                android.util.Log.w("PrismVideo", "MediaPlayer error what=$what extra=$extra")
+                if (!released && mediaPlayer === player) onPlaybackError(what, extra)
+                true
+            }
             mp.prepareAsync()
         }.onFailure {
             teardownSourceOnGl()
