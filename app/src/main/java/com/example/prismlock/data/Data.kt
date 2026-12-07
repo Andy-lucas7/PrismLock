@@ -73,6 +73,7 @@ data class WeatherIpcState(
 object ProjectStore {
     val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     const val ACTION_RELOAD_PROJECT = "com.example.prismlock.ACTION_RELOAD_PROJECT"
+    const val ACTION_POWER_SETTINGS = "com.example.prismlock.ACTION_POWER_SETTINGS"
     private val ipcLock = Any()
     private val KEY = stringPreferencesKey("project")
     private val THEMES_KEY = stringPreferencesKey("saved_themes_v1")
@@ -252,6 +253,35 @@ object ProjectStore {
     private fun activeWidgetFile(ctx: Context): File = File(ipcDir(ctx), "active_widget.json")
     private fun carouselFile(ctx: Context): File = File(ipcDir(ctx), "carousel_state.json")
     private fun weatherFile(ctx: Context): File = File(ipcDir(ctx), "weather.json")
+
+    private fun powerFile(ctx: Context): File = File(ipcDir(ctx), "power_settings.json")
+    private val powerFlow = MutableStateFlow(PowerSettings())
+    @Volatile private var powerLoaded = false
+
+    /** Lido pelos dois processos (arquivo IPC, sem DataStore); cache em memória até a próxima gravação ou aviso. */
+    fun readPowerSettings(ctx: Context, fresh: Boolean = false): PowerSettings {
+        if (powerLoaded && !fresh) return powerFlow.value
+        val loaded = synchronized(ipcLock) {
+            val f = powerFile(ctx)
+            if (f.exists()) runLogging("PrismStore") { json.decodeFromString(PowerSettings.serializer(), f.readText()) } else null
+        } ?: PowerSettings()
+        powerFlow.value = loaded
+        powerLoaded = true
+        return loaded
+    }
+
+    fun powerSettingsFlow(ctx: Context): StateFlow<PowerSettings> {
+        readPowerSettings(ctx)
+        return powerFlow
+    }
+
+    fun writePowerSettings(ctx: Context, settings: PowerSettings) {
+        writeAtomicText(powerFile(ctx), json.encodeToString(PowerSettings.serializer(), settings))
+        powerFlow.value = settings
+        powerLoaded = true
+        val app = ctx.applicationContext
+        app.sendBroadcast(Intent(ACTION_POWER_SETTINGS).setPackage(app.packageName))
+    }
 
     fun readWeatherIpc(ctx: Context): WeatherIpcState? = synchronized(ipcLock) {
         val f = weatherFile(ctx)

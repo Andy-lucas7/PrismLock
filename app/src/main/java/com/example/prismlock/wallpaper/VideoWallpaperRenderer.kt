@@ -64,6 +64,10 @@ class VideoWallpaperRenderer(
     private val lock = Any()
     private val frameLock = Any()
 
+    /** Limite de quadros entregues (ns entre quadros; 0 = FPS original). Quadros pulados não passam pelo blur nem redesenham o wallpaper. */
+    @Volatile var minFrameIntervalNs: Long = 0L
+    private val frameGate = FrameGate()
+
     private var glThread: HandlerThread? = null
     private var glHandler: Handler? = null
 
@@ -398,6 +402,7 @@ class VideoWallpaperRenderer(
 
         prepared = false
         frozen = false
+        frameGate.reset()
         videoW = 0
         videoH = 0
 
@@ -481,6 +486,7 @@ class VideoWallpaperRenderer(
         }.onFailure { return }
 
         enforceTrimEndOnGl()
+        if (!frameGate.accept(st.timestamp, minFrameIntervalNs)) return
         updateCenterCropVertices(targetW, targetH, videoW, videoH)
 
         // Pass 1: sharp OES -> sharpEglSurface (full baseW x baseH)

@@ -234,7 +234,9 @@ data class Project(
     val widgetAspect: Float = 2.0f,
     val customAssets: Map<String, String> = emptyMap(),
     val motion: MotionScene = MotionScene(),
-    val unlockStyle: UnlockStyle = UnlockStyle.FADE
+    val unlockStyle: UnlockStyle = UnlockStyle.FADE,
+    /** Id do projeto de origem de um pacote importado; reimportar o mesmo pacote encontra a cópia já existente. */
+    val sourceId: String? = null
 ) {
     fun isDepthEnabledFor(imageKey: String): Boolean =
         depthOverrides[imageKey] ?: defaultDepthForNewImages

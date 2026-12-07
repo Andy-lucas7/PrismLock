@@ -324,6 +324,7 @@ object PrismPackageManager {
                     val isW = imported.isWidget || nameHintWidget
                     return@withContext imported.copy(
                         id = UUID.randomUUID().toString(),
+                        sourceId = imported.sourceId ?: imported.id,
                         isWidget = isW,
                         title = imported.title.trim().ifBlank { if (isW) "Prism Widget" else "Default Screen" },
                         layers = imported.layers.map { remapImportedLayer(it, emptyMap(), emptyMap(), emptyMap(), emptyMap()) }
@@ -632,6 +633,7 @@ object PrismPackageManager {
 
         return baseProject.copy(
             id = newThemeId,
+            sourceId = baseProject.sourceId ?: baseProject.id,
             title = (bundleManifest?.title ?: baseProject.title).trim().ifBlank { if (resolvedIsWidget) "Prism Widget" else "Default Screen" },
             isWidget = resolvedIsWidget,
             widgetAspect = resolvedAspect,

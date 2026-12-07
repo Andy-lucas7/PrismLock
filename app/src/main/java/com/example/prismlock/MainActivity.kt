@@ -71,6 +71,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.prismlock.data.CrashLog
 import com.example.prismlock.data.EnvProvider
+import com.example.prismlock.data.ImportDedupe
 import com.example.prismlock.data.MediaImporter
 import com.example.prismlock.data.PrismPackageManager
 import com.example.prismlock.data.ProjectStore
@@ -87,6 +88,7 @@ import com.example.prismlock.model.copyDeep
 import com.example.prismlock.model.externalTouchLayers
 import com.example.prismlock.model.withoutExternalTouchActions
 import com.example.prismlock.model.find
+import com.example.prismlock.model.flatten
 import com.example.prismlock.model.mapNode
 import com.example.prismlock.ui.PrismColors
 import com.example.prismlock.ui.PrismHeroScreen
@@ -737,7 +739,27 @@ private fun PrismApp() {
     }
 
     var pendingImport by remember { mutableStateOf<Project?>(null) }
-    suspend fun finishImport(imported: Project) {
+    var pendingDuplicate by remember { mutableStateOf<Pair<Project, Project>?>(null) }
+
+    /** Remove a pasta de assets de um import que não vai ficar na biblioteca (cancelado ou substituído). */
+    suspend fun dropImportFolder(id: String, users: List<Project> = emptyList()) = withContext(Dispatchers.IO) {
+        val marker = "imported_themes/$id"
+        val stillUsed = users.any { u ->
+            u.folderUri?.contains(marker) == true || u.imageUri?.contains(marker) == true ||
+                u.customAssets.values.any { marker in it } ||
+                u.layers.flatten().any { (n, _) -> marker in n.imageUri }
+        }
+        if (!stillUsed) runCatching { java.io.File(ctx.filesDir, marker).deleteRecursively() }
+    }
+
+    suspend fun finishImport(imported: Project, duplicateResolved: Boolean = false) {
+        if (!duplicateResolved) {
+            val existing = ImportDedupe.findExisting(imported, if (imported.isWidget) widgets else themes)
+            if (existing != null) {
+                pendingDuplicate = imported to existing
+                return
+            }
+        }
         if (imported.isWidget) {
             ProjectStore.upsertWidget(ctx, imported)
             focusThemeId = imported.id
@@ -1219,6 +1241,47 @@ private fun PrismApp() {
                         pendingImport = null
                         scope.launch { finishImport(pkg.withoutExternalTouchActions()) }
                     }) { Text("Importar sem ações") }
+                }
+            )
+        }
+
+        pendingDuplicate?.let { (incoming, existing) ->
+            val kind = if (incoming.isWidget) "widget" else "tela"
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = {
+                    pendingDuplicate = null
+                    scope.launch { dropImportFolder(incoming.id) }
+                },
+                title = { Text("\"${existing.title}\" já existe") },
+                text = { Text("Você já tem esta $kind na biblioteca. Substituir troca a versão atual pela importada; manter os dois cria uma cópia com outro nome.") },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        pendingDuplicate = null
+                        scope.launch {
+                            val replaced = ImportDedupe.replacing(incoming, existing)
+                            finishImport(replaced, duplicateResolved = true)
+                            if (!replaced.isWidget && replaced.id == activeApplied.id) applyAndBake(replaced)
+                            val others = (themes + widgets).filter { it.id != existing.id } + replaced
+                            dropImportFolder(existing.id, others)
+                        }
+                    }) { Text("Substituir") }
+                },
+                dismissButton = {
+                    Row {
+                        androidx.compose.material3.TextButton(onClick = {
+                            pendingDuplicate = null
+                            scope.launch { dropImportFolder(incoming.id) }
+                        }) { Text("Cancelar") }
+                        androidx.compose.material3.TextButton(onClick = {
+                            pendingDuplicate = null
+                            scope.launch {
+                                finishImport(
+                                    ImportDedupe.keepingBoth(incoming, if (incoming.isWidget) widgets else themes),
+                                    duplicateResolved = true
+                                )
+                            }
+                        }) { Text("Manter os dois") }
+                    }
                 }
             )
         }
