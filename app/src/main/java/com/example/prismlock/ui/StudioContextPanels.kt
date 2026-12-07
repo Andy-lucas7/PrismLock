@@ -192,8 +192,6 @@ internal fun BackgroundContextPanel(
     onPickImageFile: () -> Unit = {},
     onClearWallpaper: () -> Unit,
     onBokehDragStateChange: (Boolean) -> Unit = {},
-    liveSensorPreview: Boolean = false,
-    onToggleLiveSensorPreview: () -> Unit = {},
     onApplyWallpaper: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -410,6 +408,15 @@ internal fun BackgroundContextPanel(
         val activeGalleryItem = galleryItems.firstOrNull { it.first == activePreviewUri } ?: galleryItems.firstOrNull()
         val activeImage3dOn = !project.isWidget && activeGalleryItem != null && !activeIsVideo && project.depth && project.isDepthEnabledFor(activeGalleryItem.second)
 
+        if (activeIsVideo && activeGalleryItem != null && !project.isWidget) {
+            VideoTrimSection(
+                uri = activeGalleryItem.first,
+                mediaKey = activeGalleryItem.second,
+                project = project,
+                onCommit = onCommit
+            )
+        }
+
         if (activeImage3dOn) {
             StudioSection(
                 title = "Profundidade 3D (Bokeh & Color Pop)",
@@ -456,16 +463,29 @@ internal fun BackgroundContextPanel(
         }
 
         if (!project.isWidget) {
-            Motion3DControlSection(
-                project = project,
-                hasSubject3d = project.depth && project.layers.any { it.type == LayerType.DEPTH && !it.hidden },
-                liveSensorPreview = liveSensorPreview,
-                onToggleLiveSensorPreview = onToggleLiveSensorPreview,
-                onStage = onStage,
-                onCommit = onCommit,
-                onSaveFinished = onSaveFinished,
-                switchColors = switchColors
-            )
+            StudioSection(
+                title = "Regras do Carrossel de Wallpapers",
+                summary = if (project.intervalMin > 0) "A cada ${project.intervalMin}m" else "Automático",
+                initiallyExpanded = true
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Trocar ao apagar tela", fontSize = 13.sp, color = PrismColors.PureWhite)
+                    Switch(checked = project.changeOnWake, onCheckedChange = { onCommit(project.copy(changeOnWake = it)) }, colors = switchColors)
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Trocar com toque duplo", fontSize = 13.sp, color = PrismColors.PureWhite)
+                    Switch(checked = project.changeOnDoubleTap, onCheckedChange = { onCommit(project.copy(changeOnDoubleTap = it)) }, colors = switchColors)
+                }
+                PrecisionSliderField("Intervalo", project.intervalMin.toFloat(), 0f..120f, "m", 0, onSaveFinished) { v -> onStage(project.copy(intervalMin = v.roundToInt())) }
+            }
+        }
+
+        StudioSection(
+            title = "Escurecimento do Fundo",
+            summary = "${(project.dim * 100).roundToInt()}%",
+            initiallyExpanded = true
+        ) {
+            PrecisionSliderField("Escurecer (Dim)", project.dim * 100f, 0f..70f, "%", 0, onSaveFinished) { v -> onStage(project.copy(dim = v / 100f)) }
         }
 
         val applyInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -493,11 +513,9 @@ internal fun BackgroundContextPanel(
 }
 
 @Composable
-internal fun WeatherAutomationContextPanel(
+internal fun WeatherLocationSection(
     project: Project,
-    onStage: (Project) -> Unit,
-    onCommit: (Project) -> Unit,
-    onSaveFinished: () -> Unit
+    onCommit: (Project) -> Unit
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -524,14 +542,16 @@ internal fun WeatherAutomationContextPanel(
         }
     }
 
-    val switchColors = SwitchDefaults.colors(
-        checkedThumbColor = PrismColors.PureBlack,
-        checkedTrackColor = PrismColors.PureWhite,
-        uncheckedThumbColor = PrismColors.MutedZinc,
-        uncheckedTrackColor = PrismColors.TrackZinc
-    )
-
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    StudioSection(
+        title = "Local do clima",
+        summary = project.city.ifBlank { "Não definido" },
+        initiallyExpanded = project.city.isBlank()
+    ) {
+        Text(
+            "Cidade usada por \$wi(...)\$ nas fórmulas de clima.",
+            fontSize = 11.sp,
+            color = PrismColors.MutedZinc
+        )
         FocusedFieldTrigger(
             label = "Cidade (Clima Open-Meteo)",
             value = cityInput,
@@ -545,32 +565,6 @@ internal fun WeatherAutomationContextPanel(
             border = androidx.compose.foundation.BorderStroke(1.dp, PrismColors.GlassBorder)
         ) {
             Text("Usar minha localização", fontSize = 12.sp, color = PrismColors.PureWhite)
-        }
-
-        if (!project.isWidget) {
-            StudioSection(
-                title = "Regras do Carrossel de Wallpapers",
-                summary = if (project.intervalMin > 0) "A cada ${project.intervalMin}m" else "Automático",
-                initiallyExpanded = true
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Trocar ao apagar tela", fontSize = 13.sp, color = PrismColors.PureWhite)
-                    Switch(checked = project.changeOnWake, onCheckedChange = { onCommit(project.copy(changeOnWake = it)) }, colors = switchColors)
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Trocar com toque duplo", fontSize = 13.sp, color = PrismColors.PureWhite)
-                    Switch(checked = project.changeOnDoubleTap, onCheckedChange = { onCommit(project.copy(changeOnDoubleTap = it)) }, colors = switchColors)
-                }
-                PrecisionSliderField("Intervalo", project.intervalMin.toFloat(), 0f..120f, "m", 0, onSaveFinished) { v -> onStage(project.copy(intervalMin = v.roundToInt())) }
-            }
-        }
-
-        StudioSection(
-            title = "Escurecimento do Fundo",
-            summary = "${(project.dim * 100).roundToInt()}%",
-            initiallyExpanded = true
-        ) {
-            PrecisionSliderField("Escurecer (Dim)", project.dim * 100f, 0f..70f, "%", 0, onSaveFinished) { v -> onStage(project.copy(dim = v / 100f)) }
         }
     }
 
@@ -600,5 +594,37 @@ internal fun WeatherAutomationContextPanel(
                 }
             }
         )
+    }
+}
+
+/** Movimento da tela de bloqueio: parallax/3D pelo sensor e a animação ao desbloquear. */
+@Composable
+internal fun MotionContextPanel(
+    project: Project,
+    onStage: (Project) -> Unit,
+    onCommit: (Project) -> Unit,
+    onSaveFinished: () -> Unit,
+    liveSensorPreview: Boolean,
+    onToggleLiveSensorPreview: () -> Unit,
+    onTestUnlock: () -> Unit
+) {
+    val switchColors = SwitchDefaults.colors(
+        checkedThumbColor = PrismColors.PureBlack,
+        checkedTrackColor = PrismColors.PureWhite,
+        uncheckedThumbColor = PrismColors.MutedZinc,
+        uncheckedTrackColor = PrismColors.TrackZinc
+    )
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Motion3DControlSection(
+            project = project,
+            hasSubject3d = project.depth && project.layers.any { it.type == LayerType.DEPTH && !it.hidden },
+            liveSensorPreview = liveSensorPreview,
+            onToggleLiveSensorPreview = onToggleLiveSensorPreview,
+            onStage = onStage,
+            onCommit = onCommit,
+            onSaveFinished = onSaveFinished,
+            switchColors = switchColors
+        )
+        UnlockStyleSection(project = project, onCommit = onCommit, onTest = onTestUnlock)
     }
 }

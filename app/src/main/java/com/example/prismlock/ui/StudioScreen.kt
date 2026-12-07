@@ -53,6 +53,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.NoteAdd
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -66,7 +67,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LibraryAddCheck
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -76,7 +77,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TextFields
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.Visibility
@@ -106,6 +106,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -113,6 +116,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -149,6 +153,7 @@ import com.example.prismlock.engine.LaunchableApp
 import com.example.prismlock.engine.LiquidGlassRenderer
 import com.example.prismlock.engine.TouchActionExecutor
 import com.example.prismlock.engine.WallpaperBaker
+import com.example.prismlock.SaveState
 import com.example.prismlock.model.Align
 import com.example.prismlock.model.Anchor
 import com.example.prismlock.model.Blend
@@ -168,6 +173,20 @@ import com.example.prismlock.model.TouchAction
 import com.example.prismlock.model.TouchActionType
 import com.example.prismlock.model.copyDeep
 import com.example.prismlock.model.find
+import com.example.prismlock.model.ungroupStack
+import com.example.prismlock.model.topLevelOf
+import com.example.prismlock.model.removeAll
+import com.example.prismlock.model.isRoot
+import com.example.prismlock.model.insertSmart
+import com.example.prismlock.model.groupIntoStack
+import com.example.prismlock.model.duplicateAll
+import com.example.prismlock.model.aligned
+import com.example.prismlock.model.distributed
+import com.example.prismlock.model.flipped
+import com.example.prismlock.model.mapAll
+import com.example.prismlock.model.matchedSize
+import com.example.prismlock.model.mixedProperties
+import com.example.prismlock.model.withStyleOf
 import com.example.prismlock.model.flatten
 import com.example.prismlock.model.insertAfter
 import com.example.prismlock.model.isAboveSubject
@@ -192,10 +211,11 @@ private enum class StudioTab(val label: String) {
     POSITION_TOUCH("Posição & Toque")
 }
 
+/** Ajustes do projeto inteiro, separados das abas do item selecionado. */
 private enum class ProjectContextPanel {
-    BACKGROUND_3D,
-    GLOBALS,
-    WEATHER_AUTOMATION
+    BACKGROUND,
+    MOTION,
+    DATA
 }
 
 internal fun anchorLabel(a: Anchor): String = when (a) {
@@ -323,14 +343,158 @@ fun StudioScreen(
     canRedo: Boolean = false,
     onUndo: () -> Unit = {},
     onRedo: () -> Unit = {},
-    onNextWallpaper: (() -> Unit)? = null
+    onNextWallpaper: (() -> Unit)? = null,
+    saveState: SaveState = SaveState.Idle,
+    onReplaceSvg: () -> Unit = {},
+    onRetrySave: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     var tab by remember(project.id) { mutableStateOf(StudioTab.LAYERS) }
     var activeContextPanel by remember(project.id) { mutableStateOf<ProjectContextPanel?>(null) }
-    var sheetExpanded by remember(project.id) { mutableStateOf(true) }
+    var fullView by remember(project.id) { mutableStateOf(false) }
+    var multiMode by remember(project.id) { mutableStateOf(false) }
+    var showDictionary by remember(project.id) { mutableStateOf(false) }
+    val unlockAnim = remember(project.id) { androidx.compose.animation.core.Animatable(0f) }
+    val unlockTestScope = rememberCoroutineScope()
+    val unlockAnimating by remember(unlockAnim) { androidx.compose.runtime.derivedStateOf { unlockAnim.value > 0f } }
+    androidx.activity.compose.BackHandler(enabled = fullView) { fullView = false }
+    androidx.activity.compose.BackHandler(enabled = multiMode && !fullView) { multiMode = false }
+    val hostView = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(fullView) {
+        val window = (hostView.context as? android.app.Activity)?.window
+        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, hostView) }
+        if (fullView && controller != null) {
+            controller.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (fullView) controller?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
     val globalsMap = remember(project.globals) { project.globalsMap() }
-    var showAddMenu by remember(project.id) { mutableStateOf(false) }
+    var multiIdsRaw by remember(project.id) { mutableStateOf(emptySet<String>()) }
+    val multiIds = remember(multiIdsRaw, project.layers) {
+        multiIdsRaw.filterTo(LinkedHashSet()) { project.layers.find(it) != null }
+    }
+    val canvasProbe = remember(project.id) { CanvasProbe() }
+    val selectSingle: (String?) -> Unit = { id ->
+        multiIdsRaw = emptySet()
+        onSelectLayer(id)
+    }
+    val toggleMulti: (String) -> Unit = { id ->
+        val base = if (multiIds.isEmpty()) setOfNotNull(selectedId) else multiIds
+        val next = if (id in base) base - id else base + id
+        multiIdsRaw = if (next.size <= 1) emptySet() else next
+        onSelectLayer(if (id in next) id else next.lastOrNull())
+    }
+    var styleClipboard by remember { mutableStateOf<LayerNode?>(null) }
+    val latestProject by rememberUpdatedState(project)
+    val latestMulti by rememberUpdatedState(multiIds)
+    /** Edição das abas do item: com vários selecionados, a mesma mudança vai para todos (um passo no desfazer). */
+    val updateTargets: ((LayerNode) -> LayerNode) -> Unit = { f ->
+        val targets = latestMulti
+        if (targets.size > 1) {
+            onStageProject(latestProject.copy(layers = latestProject.layers.mapAll(targets, f)))
+        } else {
+            onUpdateSelected(f)
+        }
+    }
+    fun commitLayers(next: List<LayerNode>) {
+        if (next != latestProject.layers) onCommitProject(latestProject.copy(layers = next))
+    }
+    var layerClipboard by remember { mutableStateOf<List<LayerNode>>(emptyList()) }
+    var renamingLayer by remember(project.id) { mutableStateOf<LayerNode?>(null) }
+    var formulaLayer by remember(project.id) { mutableStateOf<LayerNode?>(null) }
+    fun runItemAction(action: ItemAction) {
+        val p = latestProject
+        val sel = p.layers.find(selectedId) ?: return
+        val ids = if (latestMulti.size > 1) latestMulti else setOf(sel.id)
+        val top = p.layers.topLevelOf(ids)
+        val stackUnit = 1080f to 1080f * canvasProbe.baseH / canvasProbe.baseW.coerceAtLeast(1)
+        when (action) {
+            ItemAction.SELECT_PARENT -> p.layers.parentOf(sel.id)?.let { selectSingle(it.id) }
+            ItemAction.LOCK_TOGGLE -> {
+                val lock = !sel.locked
+                commitLayers(p.layers.mapAll(ids) { it.copy(locked = lock) })
+            }
+            ItemAction.COPY, ItemAction.CUT -> {
+                layerClipboard = top.mapNotNull { p.layers.find(it) }
+                if (action == ItemAction.CUT) {
+                    commitLayers(p.layers.removeAll(top))
+                    selectSingle(null)
+                }
+                Toast.makeText(ctx, if (action == ItemAction.CUT) "Recortado" else "Copiado", Toast.LENGTH_SHORT).show()
+            }
+            ItemAction.PASTE -> {
+                var layers = p.layers
+                val pasted = layerClipboard.map { src ->
+                    src.copyDeep().copy(x = (src.x + 0.02f).coerceIn(0f, 1f), y = (src.y + 0.02f).coerceIn(0f, 1f))
+                }
+                var anchorId: String? = sel.id
+                for (n in pasted) {
+                    layers = layers.insertSmart(anchorId, n)
+                    anchorId = n.id
+                }
+                commitLayers(layers)
+                if (pasted.size > 1) {
+                    multiIdsRaw = pasted.mapTo(LinkedHashSet()) { it.id }
+                    onSelectLayer(pasted.last().id)
+                } else {
+                    pasted.firstOrNull()?.let { selectSingle(it.id) }
+                }
+            }
+            ItemAction.DUPLICATE -> {
+                val (next, copies) = p.layers.duplicateAll(top)
+                commitLayers(next)
+                if (copies.size > 1) {
+                    multiIdsRaw = copies.toCollection(LinkedHashSet())
+                    onSelectLayer(copies.last())
+                } else {
+                    copies.firstOrNull()?.let { selectSingle(it) }
+                }
+            }
+            ItemAction.RENAME -> renamingLayer = sel
+            ItemAction.SELECT_ALL -> {
+                val all = p.layers.filter { it.type != LayerType.DEPTH }.mapTo(LinkedHashSet()) { it.id }
+                multiMode = true
+                multiIdsRaw = all
+                onSelectLayer(all.lastOrNull())
+            }
+            ItemAction.GROUP -> {
+                val res = p.layers.groupIntoStack(top, canvasProbe.normBoxes(), stackUnit)
+                if (res == null) {
+                    Toast.makeText(ctx, "Para agrupar, escolha itens do mesmo nível", Toast.LENGTH_SHORT).show()
+                } else {
+                    commitLayers(res.first)
+                    multiMode = false
+                    selectSingle(res.second)
+                }
+            }
+            ItemAction.UNGROUP -> {
+                commitLayers(p.layers.ungroupStack(sel.id, canvasProbe.normBoxes()))
+                selectSingle(null)
+            }
+            ItemAction.FORWARD, ItemAction.BACKWARD -> {
+                var layers = p.layers
+                val sign = if (action == ItemAction.FORWARD) 1 else -1
+                for (id in top) layers = layers.move(id, if (layers.isRoot(id)) sign else -sign)
+                commitLayers(layers)
+            }
+            ItemAction.COPY_STYLE -> {
+                styleClipboard = sel
+                Toast.makeText(ctx, "Estilo copiado", Toast.LENGTH_SHORT).show()
+            }
+            ItemAction.PASTE_STYLE -> styleClipboard?.let { src -> commitLayers(p.layers.mapAll(ids) { it.withStyleOf(src) }) }
+            ItemAction.EDIT_FORMULA -> formulaLayer = sel
+            ItemAction.REPLACE_SVG -> onReplaceSvg()
+            ItemAction.REPLACE_IMAGE -> onPickLayerImage()
+            ItemAction.DELETE -> {
+                commitLayers(p.layers.removeAll(top))
+                multiMode = false
+                selectSingle(null)
+            }
+        }
+    }
     var showOverflowMenu by remember(project.id) { mutableStateOf(false) }
     var showRenameDialog by remember(project.id) { mutableStateOf(false) }
     var showSaveAsDialog by remember(project.id) { mutableStateOf(false) }
@@ -342,7 +506,7 @@ fun StudioScreen(
     val previewMotionSource = remember(ctx) { com.example.prismlock.wallpaper.MotionSource(ctx) }
     val liveMotionOffset by previewMotionSource.offset.collectAsState()
     val sensorActiveNow = !project.isWidget && project.motion.enabled && liveSensorPreview &&
-        activeContextPanel == ProjectContextPanel.BACKGROUND_3D
+        activeContextPanel == ProjectContextPanel.MOTION
     DisposableEffect(sensorActiveNow, project.motion) {
         if (sensorActiveNow) {
             previewMotionSource.start(project.motion)
@@ -406,15 +570,27 @@ fun StudioScreen(
                     previewLocked = false,
                     testTouchMode = testTouchMode && activeContextPanel == null && tab == StudioTab.POSITION_TOUCH,
                     onTriggerLayerTouch = ::runLayerTouch,
-                    onSelectLayer = onSelectLayer,
+                    onSelectLayer = selectSingle,
                     onUpdateLayer = onUpdateLayer,
                     onFlushSave = onFlushSave,
                     onDragStateChange = { isActivelyDraggingLayer = it },
                     blurRefreshTick = blurRefreshTick,
+                    multiIds = multiIds,
+                    onToggleMulti = toggleMulti,
+                    multiSelectMode = multiMode,
+                    probe = canvasProbe,
                     modifier = Modifier.fillMaxSize()
                 )
             }
         } else {
+            if (unlockAnimating && bgBitmap != null && !bgBitmap.isRecycled) {
+                androidx.compose.foundation.Image(
+                    bitmap = remember(bgBitmap) { bgBitmap.asImageBitmap() },
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             InteractiveLockPreview(
                 renderer = renderer,
                 project = project,
@@ -426,20 +602,37 @@ fun StudioScreen(
                 previewLocked = previewLocked,
                 testTouchMode = testTouchMode && activeContextPanel == null && tab == StudioTab.POSITION_TOUCH,
                 onTriggerLayerTouch = ::runLayerTouch,
-                onSelectLayer = onSelectLayer,
+                onSelectLayer = selectSingle,
                 onUpdateLayer = onUpdateLayer,
                 onFlushSave = onFlushSave,
                 onDragStateChange = { isActivelyDraggingLayer = it },
                 blurRefreshTick = blurRefreshTick,
+                multiIds = multiIds,
+                onToggleMulti = toggleMulti,
+                multiSelectMode = multiMode,
+                probe = canvasProbe,
                 motionNormX = if (sensorActiveNow) liveMotionOffset.first else 0f,
                 motionNormY = if (sensorActiveNow) liveMotionOffset.second else 0f,
-                allowTiltDrag = !project.isWidget && project.motion.enabled && activeContextPanel == ProjectContextPanel.BACKGROUND_3D,
-                modifier = Modifier.fillMaxSize()
+                allowTiltDrag = !project.isWidget && project.motion.enabled && activeContextPanel == ProjectContextPanel.MOTION,
+                modifier = Modifier.fillMaxSize().unlockPreviewTransform(project.unlockStyle) { unlockAnim.value }
+            )
+        }
+
+        if (fullView) {
+            FullViewControls(
+                canUndo = canUndo,
+                canRedo = canRedo,
+                onUndo = onUndo,
+                onRedo = onRedo,
+                multiMode = multiMode,
+                onToggleMultiMode = { multiMode = !multiMode },
+                onExit = { fullView = false },
+                modifier = Modifier.align(Alignment.TopEnd).graphicsLayer { alpha = chromeAlpha }
             )
         }
 
         // Floating monochrome TopBar with subtle dark gradient scrim
-        Box(
+        if (!fullView) Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
@@ -502,6 +695,7 @@ fun StudioScreen(
                             )
                         }
                     }
+                    SaveStatusChip(state = saveState, onRetry = onRetrySave)
                 }
 
                 // Right: Undo/Redo, Layer Lock, Collapse inspector, 3-dots menu
@@ -537,39 +731,32 @@ fun StudioScreen(
                         }
                     }
                     if (selected != null) {
-                        IconButton(
-                            onClick = { onUpdateLayer(selected.id) { it.copy(locked = !it.locked) } },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .frostedChrome(
-                                    shape = CircleShape,
-                                    elevation = 8.dp,
-                                    borderColor = if (selected.locked) PrismColors.PureWhite else PrismColors.GlassBorder
-                                )
-                                .background(if (selected.locked) PrismColors.PureWhite else Color.Transparent, CircleShape)
-                        ) {
-                            Icon(
-                                if (selected.locked) MIcons.Rounded.Lock else MIcons.Rounded.LockOpen,
-                                contentDescription = "Travar camada",
-                                tint = if (selected.locked) PrismColors.PureBlack else PrismColors.PureWhite,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                        ItemActionsButton(
+                            selected = selected,
+                            multiCount = multiIds.size,
+                            hasParent = project.layers.parentOf(selected.id) != null,
+                            isRoot = project.layers.isRoot(selected.id),
+                            canPaste = layerClipboard.isNotEmpty(),
+                            canPasteStyle = styleClipboard != null,
+                            onAction = { runItemAction(it) }
+                        )
                     }
 
                     IconButton(
-                        onClick = { sheetExpanded = !sheetExpanded },
+                        onClick = { fullView = true },
                         modifier = Modifier
                             .size(40.dp)
                             .frostedChrome(shape = CircleShape, elevation = 8.dp)
                     ) {
                         Icon(
-                            if (sheetExpanded) MIcons.Rounded.KeyboardArrowDown else MIcons.Rounded.Tune,
-                            contentDescription = if (sheetExpanded) "Recolher painel" else "Abrir painel",
+                            MIcons.Rounded.Fullscreen,
+                            contentDescription = "Visualização completa",
                             tint = PrismColors.PureWhite,
                             modifier = Modifier.size(20.dp)
                         )
                     }
+
+                    MultiSelectToggle(active = multiMode, count = multiIds.size, onClick = { multiMode = !multiMode })
 
                     Box {
                         IconButton(
@@ -642,7 +829,7 @@ fun StudioScreen(
 
         // Bottom Frosted Monochrome Inspector Sheet
         AnimatedVisibility(
-            visible = sheetExpanded,
+            visible = !fullView,
             enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
             modifier = Modifier
@@ -669,11 +856,11 @@ fun StudioScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val contextPills = listOf(
-                        ProjectContextPanel.BACKGROUND_3D to (if (project.isWidget) "Formato & Fundo" else "Fundo & 3D"),
-                        ProjectContextPanel.GLOBALS to (if (project.globals.isEmpty()) "Globais (\$gv)" else "Globais (${project.globals.size})"),
-                        ProjectContextPanel.WEATHER_AUTOMATION to "Clima & Automação"
-                    )
+                    val contextPills = buildList {
+                        add(ProjectContextPanel.BACKGROUND to (if (project.isWidget) "Formato e fundo" else "Fundo"))
+                        if (!project.isWidget) add(ProjectContextPanel.MOTION to "Movimento")
+                        add(ProjectContextPanel.DATA to (if (project.globals.isEmpty()) "Dados" else "Dados (${project.globals.size})"))
+                    }
                     contextPills.forEach { (panel, pillLabel) ->
                         val activePill = activeContextPanel == panel
                         Box(
@@ -701,6 +888,19 @@ fun StudioScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0x16FFFFFF))
+                            .border(1.dp, PrismColors.GlassBorder, RoundedCornerShape(12.dp))
+                            .clickable { showDictionary = true }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(MIcons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = PrismColors.PureWhite, modifier = Modifier.size(14.dp))
+                        Text("ƒx", color = PrismColors.PureWhite, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 HorizontalDivider(color = PrismColors.GlassBorder)
@@ -757,9 +957,9 @@ fun StudioScreen(
                             ) {
                                 Text(
                                     text = when (panel) {
-                                        ProjectContextPanel.BACKGROUND_3D -> if (project.isWidget) "Formato & Wallpaper do Widget" else "Fundo, Carrossel & Profundidade 3D"
-                                        ProjectContextPanel.GLOBALS -> "Variáveis Globais (\$gv)"
-                                        ProjectContextPanel.WEATHER_AUTOMATION -> "Clima & Automação do Projeto"
+                                        ProjectContextPanel.BACKGROUND -> if (project.isWidget) "Formato e fundo do widget" else "Fundo: mídia, carrossel e profundidade"
+                                        ProjectContextPanel.MOTION -> "Movimento: parallax 3D e desbloqueio"
+                                        ProjectContextPanel.DATA -> "Dados das fórmulas: variáveis e local"
                                     },
                                     color = PrismColors.PureWhite,
                                     fontSize = 12.sp,
@@ -780,7 +980,7 @@ fun StudioScreen(
                             }
                             Box(Modifier.weight(1f).fillMaxWidth()) {
                                 when (panel) {
-                                    ProjectContextPanel.BACKGROUND_3D -> BackgroundContextPanel(
+                                    ProjectContextPanel.BACKGROUND -> BackgroundContextPanel(
                                         project = project,
                                         activePreviewUri = activePreviewUri,
                                         onStage = onStageProject,
@@ -793,11 +993,31 @@ fun StudioScreen(
                                         onPickImageFile = onPickImageFile,
                                         onClearWallpaper = onClearWallpaper,
                                         onBokehDragStateChange = onBokehDragStateChange,
-                                        liveSensorPreview = liveSensorPreview,
-                                        onToggleLiveSensorPreview = { liveSensorPreview = !liveSensorPreview },
                                         onApplyWallpaper = onApply
                                     )
-                                    ProjectContextPanel.GLOBALS -> GlobalsTab(
+                                    ProjectContextPanel.MOTION -> MotionContextPanel(
+                                        project = project,
+                                        onStage = onStageProject,
+                                        onCommit = onCommitProject,
+                                        onSaveFinished = onFlushSave,
+                                        liveSensorPreview = liveSensorPreview,
+                                        onToggleLiveSensorPreview = { liveSensorPreview = !liveSensorPreview },
+                                        onTestUnlock = {
+                                            unlockTestScope.launch {
+                                                unlockAnim.snapTo(0f)
+                                                unlockAnim.animateTo(
+                                                    1f,
+                                                    tween(
+                                                        com.example.prismlock.engine.UnlockTransition.durationMs(project.unlockStyle).toInt(),
+                                                        easing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 0f, 0f, 1f)
+                                                    )
+                                                )
+                                                kotlinx.coroutines.delay(450)
+                                                unlockAnim.animateTo(0f, tween(PrismMotion.Duration.BASE))
+                                            }
+                                        }
+                                    )
+                                    ProjectContextPanel.DATA -> GlobalsTab(
                                         project = project,
                                         wallPalette = wallPalette,
                                         onSelectLayer = {
@@ -807,13 +1027,8 @@ fun StudioScreen(
                                         onUpdateLayer = onUpdateLayer,
                                         onStageProject = onStageProject,
                                         onCommitProject = onCommitProject,
-                                        onSaveFinished = onFlushSave
-                                    )
-                                    ProjectContextPanel.WEATHER_AUTOMATION -> WeatherAutomationContextPanel(
-                                        project = project,
-                                        onStage = onStageProject,
-                                        onCommit = onCommitProject,
-                                        onSaveFinished = onFlushSave
+                                        onSaveFinished = onFlushSave,
+                                        header = { WeatherLocationSection(project = project, onCommit = onCommitProject) }
                                     )
                                 }
                             }
@@ -821,6 +1036,33 @@ fun StudioScreen(
                     } else {
                         val effectiveEnv = env.copy(locked = previewLocked)
                         val reducedTabMotion = remember(ctx) { PrismMotion.isPowerSaveOrReducedMotion(ctx) }
+                        Column(Modifier.fillMaxSize()) {
+                        val selIds = if (multiIds.size > 1) multiIds else setOfNotNull(selectedId)
+                        if (tab != StudioTab.LAYERS && selIds.isNotEmpty()) {
+                            val selNodes = remember(selIds, project.layers) { selIds.mapNotNull { project.layers.find(it) } }
+                            val mixed = remember(selNodes) { mixedProperties(selNodes) }
+                            ArrangeToolbar(
+                                count = selIds.size,
+                                mixed = mixed,
+                                hasStyleClipboard = styleClipboard != null,
+                                onAlign = { op -> commitLayers(project.layers.aligned(selIds, canvasProbe.normBoxes(), op, toScreen = false)) },
+                                onDistribute = { h -> commitLayers(project.layers.distributed(selIds, canvasProbe.normBoxes(), h)) },
+                                onMatch = { w ->
+                                    val ref = selectedId?.takeIf { it in selIds } ?: selIds.first()
+                                    commitLayers(project.layers.matchedSize(selIds, canvasProbe.normBoxes(), ref, w))
+                                },
+                                onFlip = { h -> commitLayers(project.layers.flipped(selIds, h)) },
+                                onCopyStyle = {
+                                    styleClipboard = selNodes.firstOrNull()
+                                    Toast.makeText(ctx, "Estilo copiado", Toast.LENGTH_SHORT).show()
+                                },
+                                onPasteStyle = {
+                                    val src = styleClipboard
+                                    if (src != null) commitLayers(project.layers.mapAll(selIds) { it.withStyleOf(src) })
+                                }
+                            )
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
                         AnimatedContent(
                             targetState = tab,
                             transitionSpec = {
@@ -843,12 +1085,19 @@ fun StudioScreen(
                                 project = project,
                                 env = effectiveEnv,
                                 selectedId = selectedId,
-                                onSelect = onSelectLayer,
+                                multiIds = multiIds,
+                                onSelect = selectSingle,
+                                onToggleMulti = toggleMulti,
+                                onClearMulti = {
+                                    multiIdsRaw = emptySet()
+                                    multiMode = false
+                                },
                                 onCommit = onCommitProject,
-                                showAdd = showAddMenu,
-                                onToggleAdd = { showAddMenu = !showAddMenu },
+                                onAdded = { tab = StudioTab.CONTENT },
                                 onOpenPresets = { showPresetsModal = true },
-                                onImportSvg = onImportSvg
+                                onImportSvg = onImportSvg,
+                                probe = canvasProbe,
+                                multiMode = multiMode
                             )
                             StudioTab.CONTENT -> ContentTab(
                                 node = selected,
@@ -856,7 +1105,7 @@ fun StudioScreen(
                                 env = effectiveEnv,
                                 globalsMap = globalsMap,
                                 wallPalette = wallPalette,
-                                update = onUpdateSelected,
+                                update = updateTargets,
                                 onSaveFinished = onFlushSave,
                                 onImportSvg = onImportSvg,
                                 onPickLayerImage = onPickLayerImage,
@@ -886,7 +1135,7 @@ fun StudioScreen(
                                 globalsMap = globalsMap,
                                 importedFonts = importedFonts,
                                 hasFontFolder = hasFontFolder,
-                                update = onUpdateSelected,
+                                update = updateTargets,
                                 onSaveFinished = onFlushSave,
                                 onImportFont = onImportFont,
                                 onPickFontFolder = onPickFontFolder,
@@ -901,7 +1150,7 @@ fun StudioScreen(
                                 node = selected,
                                 wallPalette = wallPalette,
                                 onSelect = { onSelectLayer(it) },
-                                update = onUpdateSelected,
+                                update = updateTargets,
                                 onSaveFinished = onFlushSave,
                                 onBlurDragStateChange = onBlurDragStateChange
                             )
@@ -915,12 +1164,14 @@ fun StudioScreen(
                                 onTogglePreviewLocked = { previewLocked = !previewLocked },
                                 onToggleTestTouch = { testTouchMode = !testTouchMode },
                                 onTestAction = ::runLayerTouch,
-                                onOpenGlobalsPanel = { activeContextPanel = ProjectContextPanel.GLOBALS },
+                                onOpenGlobalsPanel = { activeContextPanel = ProjectContextPanel.DATA },
                                 onSelectLayer = onSelectLayer,
                                 onCommit = onCommitProject,
-                                update = onUpdateSelected,
+                                update = updateTargets,
                                 onSaveFinished = onFlushSave
                             )
+                        }
+                        }
                         }
                         }
                     }
@@ -929,6 +1180,59 @@ fun StudioScreen(
         }
 
         // Rename Current Screen dialog
+        renamingLayer?.let { target ->
+            FocusedInputDialog(
+                title = "Nome do item",
+                initialValue = target.name,
+                placeholder = "Camada",
+                confirmLabel = "Renomear",
+                onDismiss = { renamingLayer = null },
+                onConfirm = { v ->
+                    val clean = v.trim()
+                    if (clean.isNotEmpty()) commitLayers(latestProject.layers.mapNode(target.id) { it.copy(name = clean) })
+                    renamingLayer = null
+                }
+            )
+        }
+
+        formulaLayer?.let { target ->
+            FxExpressionDialog(
+                title = "Texto da camada",
+                initialValue = target.text,
+                placeholder = "\$df(\"HH:mm\")\$",
+                exampleHint = "Texto livre com blocos \$...\$ e tags {HH}. Abra o Dicionário para ver todas as funções.",
+                env = env,
+                globals = globalsMap,
+                projectGlobals = project.globals,
+                onDismiss = { formulaLayer = null },
+                onConfirm = { v ->
+                    commitLayers(latestProject.layers.mapNode(target.id) { it.copy(text = v) })
+                    formulaLayer = null
+                }
+            )
+        }
+
+        if (showDictionary) {
+            val selectedText = selected?.takeIf { it.type == LayerType.TEXT }
+            FxDictionaryDialog(
+                env = env,
+                globals = globalsMap,
+                onInsert = { snippet ->
+                    if (selectedText != null) {
+                        onUpdateSelected { it.copy(text = it.text + snippet) }
+                        onFlushSave()
+                        Toast.makeText(ctx, "Inserido em \"${selectedText.name}\"", Toast.LENGTH_SHORT).show()
+                    } else {
+                        ctx.getSystemService(android.content.ClipboardManager::class.java)
+                            ?.setPrimaryClip(android.content.ClipData.newPlainText("ƒx", snippet))
+                        Toast.makeText(ctx, "Copiado. Selecione um texto para inserir direto.", Toast.LENGTH_SHORT).show()
+                    }
+                    showDictionary = false
+                },
+                onDismiss = { showDictionary = false }
+            )
+        }
+
         if (showRenameDialog) {
             FocusedInputDialog(
                 title = "Renomear Tela",
@@ -1045,3 +1349,126 @@ fun StudioScreen(
     }
 }
 
+
+/** Camada por cima do preview na visualização completa: bloqueia edição e mostra como sair. */
+/** Controles da tela cheia: a tela continua editável (tocar, arrastar, pinçar); só a interface some. */
+@Composable
+private fun FullViewControls(
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    multiMode: Boolean,
+    onToggleMultiMode: () -> Unit,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .statusBarsPadding()
+            .padding(10.dp)
+            .frostedChrome(shape = RoundedCornerShape(22.dp), elevation = 10.dp)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(38.dp)) {
+            Icon(MIcons.AutoMirrored.Rounded.Undo, "Desfazer", tint = if (canUndo) PrismColors.PureWhite else PrismColors.MutedZinc, modifier = Modifier.size(18.dp))
+        }
+        IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(38.dp)) {
+            Icon(MIcons.AutoMirrored.Rounded.Redo, "Refazer", tint = if (canRedo) PrismColors.PureWhite else PrismColors.MutedZinc, modifier = Modifier.size(18.dp))
+        }
+        IconButton(
+            onClick = onToggleMultiMode,
+            modifier = Modifier.size(38.dp).background(if (multiMode) PrismColors.PureWhite else Color.Transparent, CircleShape)
+        ) {
+            Icon(MIcons.Rounded.LibraryAddCheck, "Selecionar vários", tint = if (multiMode) PrismColors.PureBlack else PrismColors.PureWhite, modifier = Modifier.size(18.dp))
+        }
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onExit)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(MIcons.Rounded.FullscreenExit, null, tint = PrismColors.PureWhite, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Sair", color = PrismColors.PureWhite, fontSize = 12.sp)
+        }
+    }
+}
+
+/** Liga o modo "Selecionar vários": cada toque na tela ou na lista entra/sai da seleção. */
+@Composable
+private fun MultiSelectToggle(active: Boolean, count: Int, onClick: () -> Unit) {
+    Box {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .size(40.dp)
+                .frostedChrome(
+                    shape = CircleShape,
+                    elevation = 8.dp,
+                    borderColor = if (active) PrismColors.PureWhite else PrismColors.GlassBorder
+                )
+                .background(if (active) PrismColors.PureWhite else Color.Transparent, CircleShape)
+        ) {
+            Icon(
+                MIcons.Rounded.LibraryAddCheck,
+                contentDescription = if (active) "Sair da seleção múltipla" else "Selecionar vários",
+                tint = if (active) PrismColors.PureBlack else PrismColors.PureWhite,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        if (count > 1) {
+            Text(
+                "$count",
+                color = PrismColors.PureBlack,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .clip(CircleShape)
+                    .background(PrismColors.PureWhite)
+                    .border(1.dp, PrismColors.PureBlack, CircleShape)
+                    .padding(horizontal = 4.dp)
+            )
+        }
+    }
+}
+
+/** Salvando / Salvo / Falhou: some sozinho quando está tudo salvo; em falha vira botão de tentar de novo. */
+@Composable
+private fun SaveStatusChip(state: SaveState, onRetry: () -> Unit) {
+    var showSaved by remember { mutableStateOf(false) }
+    LaunchedEffect(state) {
+        if (state is SaveState.Saved) {
+            showSaved = true
+            kotlinx.coroutines.delay(1_600)
+            showSaved = false
+        }
+    }
+    val failed = state as? SaveState.Failed
+    val label = when {
+        failed != null -> "Falhou · tentar"
+        state is SaveState.Saving || state is SaveState.Pending -> "Salvando…"
+        showSaved -> "Salvo"
+        else -> null
+    }
+    AnimatedVisibility(
+        visible = label != null,
+        enter = fadeIn(PrismMotion.fastTween()),
+        exit = fadeOut(PrismMotion.baseTween())
+    ) {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (failed != null) Color(0x33FF5A5A) else Color(0x14FFFFFF))
+                .border(1.dp, if (failed != null) Color(0x99FF5A5A) else PrismColors.GlassBorder, RoundedCornerShape(14.dp))
+                .clickable(enabled = failed != null, onClickLabel = "Tentar salvar de novo", onClick = onRetry)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label.orEmpty(), color = if (failed != null) Color(0xFFFFB4B4) else PrismColors.MutedZinc, fontSize = 10.sp, maxLines = 1)
+        }
+    }
+}

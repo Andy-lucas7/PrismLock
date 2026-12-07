@@ -30,12 +30,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -62,7 +69,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.prismlock.data.CrashLog
 import com.example.prismlock.data.EnvProvider
+import com.example.prismlock.data.ImportDedupe
 import com.example.prismlock.data.MediaImporter
 import com.example.prismlock.data.PrismPackageManager
 import com.example.prismlock.data.ProjectStore
@@ -79,6 +88,7 @@ import com.example.prismlock.model.copyDeep
 import com.example.prismlock.model.externalTouchLayers
 import com.example.prismlock.model.withoutExternalTouchActions
 import com.example.prismlock.model.find
+import com.example.prismlock.model.flatten
 import com.example.prismlock.model.mapNode
 import com.example.prismlock.ui.PrismColors
 import com.example.prismlock.ui.PrismHeroScreen
@@ -115,24 +125,61 @@ import kotlinx.serialization.json.Json
 import java.util.UUID
 import kotlin.math.roundToInt
 
+/** Estado do salvamento do projeto em edição, mostrado no Estúdio. */
+sealed interface SaveState {
+    data object Idle : SaveState
+    data object Pending : SaveState
+    data object Saving : SaveState
+    data object Saved : SaveState
+    data class Failed(val attempt: Int, val reason: String) : SaveState
+}
+
 internal object PendingSave {
     private val ref = AtomicReference<Project?>(null)
+    private val _state = kotlinx.coroutines.flow.MutableStateFlow<SaveState>(SaveState.Idle)
+    val state: kotlinx.coroutines.flow.StateFlow<SaveState> = _state
 
     fun set(p: Project) {
         ref.set(p)
+        if (_state.value !is SaveState.Failed) _state.value = SaveState.Pending
     }
 
     // Serializes writers: the snapshot is taken under the lock, so a slower earlier flush can never
     // land after (and overwrite) a newer one.
     private val writeLock = kotlinx.coroutines.sync.Mutex()
 
+    /** Grava o último projeto pendente. Em falha, ele volta para a fila (se nada mais novo chegou) para tentar de novo. */
     suspend fun flush(ctx: Context) {
         writeLock.withLock {
             val p = ref.getAndSet(null) ?: return@withLock
-            withContext(NonCancellable) {
-                if (p.isWidget) ProjectStore.upsertWidget(ctx, p) else ProjectStore.upsertTheme(ctx, p)
+            _state.value = SaveState.Saving
+            val error = withContext(NonCancellable) {
+                try {
+                    if (p.isWidget) ProjectStore.upsertWidget(ctx, p) else ProjectStore.upsertTheme(ctx, p)
+                    null
+                } catch (e: java.io.IOException) {
+                    e
+                } catch (e: kotlinx.serialization.SerializationException) {
+                    e
+                } catch (e: IllegalStateException) {
+                    e
+                }
+            }
+            if (error == null) {
+                _state.value = if (ref.get() != null) SaveState.Pending else SaveState.Saved
+            } else {
+                android.util.Log.w("PendingSave", "Falha ao salvar ${p.id}", error)
+                ref.compareAndSet(null, p)
+                val prev = _state.value
+                val attempt = (prev as? SaveState.Failed)?.attempt?.plus(1) ?: 1
+                _state.value = SaveState.Failed(attempt, error.message ?: error.javaClass.simpleName)
             }
         }
+    }
+
+    /** Depois de "Tentar de novo" o contador recomeça. */
+    fun resetFailures() {
+        if (_state.value is SaveState.Failed) _state.value = if (ref.get() != null) SaveState.Pending else SaveState.Idle
     }
 }
 
@@ -140,6 +187,7 @@ private val bakeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immedi
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashLog.install(this)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         FontManager.init(this)
@@ -291,6 +339,15 @@ private fun PrismApp() {
         saveFlow.debounce(400).collectLatest {
             PendingSave.flush(ctx.applicationContext)
         }
+    }
+
+    val saveState by PendingSave.state.collectAsStateWithLifecycle()
+    // Novas tentativas automáticas em 2, 5 e 15 s; depois disso só pelo botão.
+    LaunchedEffect(saveState) {
+        val failed = saveState as? SaveState.Failed ?: return@LaunchedEffect
+        val wait = when (failed.attempt) { 1 -> 2_000L; 2 -> 5_000L; 3 -> 15_000L; else -> return@LaunchedEffect }
+        kotlinx.coroutines.delay(wait)
+        PendingSave.flush(ctx.applicationContext)
     }
 
     var previewUri by remember { mutableStateOf<String?>(null) }
@@ -582,12 +639,20 @@ private fun PrismApp() {
         }
     }
 
+    var busyLabel by remember { mutableStateOf<String?>(null) }
+    var crashReport by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { crashReport = withContext(Dispatchers.IO) { CrashLog.read(ctx) } }
+
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             val targetProjectId = editingProject.id
             val appCtx = ctx.applicationContext
             scope.launch {
-                val imported = MediaImporter.importToAppStorage(appCtx, uri)
+                val imported = try {
+                    MediaImporter.importToAppStorage(appCtx, uri) { pct -> busyLabel = "Otimizando vídeo para a tela… $pct%" }
+                } finally {
+                    busyLabel = null
+                }
                 if (imported == null) {
                     snackbar.showSnackbar("Não foi possível importar a mídia selecionada")
                     return@launch
@@ -649,21 +714,52 @@ private fun PrismApp() {
         }
     }
 
+    // Com um SVG selecionado em "Trocar SVG…", o arquivo novo substitui o desenho dele; senão vira camada nova.
+    var svgReplaceId by remember { mutableStateOf<String?>(null) }
     val svgPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val replaceId = svgReplaceId
+        svgReplaceId = null
         if (uri != null) {
             scope.launch {
                 val svg = withContext(Dispatchers.IO) { Icons.importSvg(ctx, uri) }
                 if (svg != null) {
-                    val n = LayerNode(name = "SVG", type = LayerType.SVG, svgData = svg.data, svgW = svg.w, svgH = svg.h, w = 140f, h = 140f)
-                    commit(editingProject.copy(layers = editingProject.layers + n))
-                    selectedLayerId = n.id
+                    val target = replaceId?.let { editingProject.layers.find(it) }?.takeIf { it.type == LayerType.SVG }
+                    if (target != null) {
+                        commit(editingProject.copy(layers = editingProject.layers.mapNode(target.id) {
+                            it.copy(svgData = svg.data, svgW = svg.w, svgH = svg.h)
+                        }))
+                    } else {
+                        val n = LayerNode(name = "SVG", type = LayerType.SVG, svgData = svg.data, svgW = svg.w, svgH = svg.h, w = 140f, h = 140f)
+                        commit(editingProject.copy(layers = editingProject.layers + n))
+                        selectedLayerId = n.id
+                    }
                 }
             }
         }
     }
 
     var pendingImport by remember { mutableStateOf<Project?>(null) }
-    suspend fun finishImport(imported: Project) {
+    var pendingDuplicate by remember { mutableStateOf<Pair<Project, Project>?>(null) }
+
+    /** Remove a pasta de assets de um import que não vai ficar na biblioteca (cancelado ou substituído). */
+    suspend fun dropImportFolder(id: String, users: List<Project> = emptyList()) = withContext(Dispatchers.IO) {
+        val marker = "imported_themes/$id"
+        val stillUsed = users.any { u ->
+            u.folderUri?.contains(marker) == true || u.imageUri?.contains(marker) == true ||
+                u.customAssets.values.any { marker in it } ||
+                u.layers.flatten().any { (n, _) -> marker in n.imageUri }
+        }
+        if (!stillUsed) runCatching { java.io.File(ctx.filesDir, marker).deleteRecursively() }
+    }
+
+    suspend fun finishImport(imported: Project, duplicateResolved: Boolean = false) {
+        if (!duplicateResolved) {
+            val existing = ImportDedupe.findExisting(imported, if (imported.isWidget) widgets else themes)
+            if (existing != null) {
+                pendingDuplicate = imported to existing
+                return
+            }
+        }
         if (imported.isWidget) {
             ProjectStore.upsertWidget(ctx, imported)
             focusThemeId = imported.id
@@ -708,6 +804,55 @@ private fun PrismApp() {
                     }
                 } else {
                     snackbar.showSnackbar("Pasta sem theme.json ou widget.json válido")
+                }
+            }
+        }
+    }
+
+    var pendingRestore by remember { mutableStateOf<List<Project>?>(null) }
+    suspend fun finishRestore(items: List<Project>) {
+        for (p in items) {
+            if (p.isWidget) ProjectStore.upsertWidget(ctx, p) else ProjectStore.upsertTheme(ctx, p)
+        }
+        FontManager.prewarm(ctx)
+        reloadFonts()
+        val views = items.count { !it.isWidget }
+        val widgetsN = items.size - views
+        snackbar.showSnackbar("Backup restaurado: $views ${if (views == 1) "view" else "views"} e $widgetsN ${if (widgetsN == 1) "widget" else "widgets"}")
+    }
+    val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) {
+            scope.launch {
+                busyLabel = "Processando backup…"
+                val all = themes + widgets
+                val res = try {
+                    PrismPackageManager.exportBackup(ctx, all, uri)
+                } finally {
+                    busyLabel = null
+                }
+                snackbar.showSnackbar(
+                    when {
+                        res.written == 0 -> "Não foi possível criar o backup"
+                        res.failed.isEmpty() -> "Backup completo salvo: ${res.written} itens"
+                        else -> "Backup salvo com ${res.written} itens. Falharam: ${res.failed.take(3).joinToString()}"
+                    }
+                )
+            }
+        }
+    }
+    val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                busyLabel = "Processando backup…"
+                val items = try {
+                    PrismPackageManager.readBackup(ctx, uri)
+                } finally {
+                    busyLabel = null
+                }
+                when {
+                    items == null -> snackbar.showSnackbar("Este arquivo não é um backup do PrismLock")
+                    items.isEmpty() -> snackbar.showSnackbar("O backup está vazio")
+                    else -> pendingRestore = items
                 }
             }
         }
@@ -857,6 +1002,11 @@ private fun PrismApp() {
                     },
                     onImportTheme = { importThemePicker.launch(arrayOf("*/*")) },
                     onImportFolderTheme = { importFolderThemePicker.launch(null) },
+                    onBackupAll = {
+                        val stamp = java.time.LocalDate.now().toString()
+                        backupPicker.launch("PrismLock_backup_$stamp.prismbackup")
+                    },
+                    onRestoreBackup = { restorePicker.launch(arrayOf("*/*")) },
                     onEditTheme = { openStudio(it) },
                     onEditWidget = { openStudio(it) },
                     onApplyTheme = { applyAndBake(it, forcePicker = false) },
@@ -887,10 +1037,24 @@ private fun PrismApp() {
                         }
                         runCatching { ctx.startActivity(intent) }
                         scope.launch { ProjectStore.setBatteryPromptDismissed(ctx, true) }
+                    },
+                    onCommitGlobals = { p ->
+                        scope.launch {
+                            when {
+                                p.isWidget -> ProjectStore.upsertWidget(ctx, p)
+                                p.id == activeApplied.id -> ProjectStore.save(ctx, p)
+                                else -> ProjectStore.upsertTheme(ctx, p)
+                            }
+                        }
                     }
                 )
 
                 AppScreen.STUDIO -> StudioScreen(
+                    saveState = saveState,
+                    onRetrySave = {
+                        PendingSave.resetFailures()
+                        scope.launch { PendingSave.flush(ctx.applicationContext) }
+                    },
                     renderer = renderer,
                     project = editingProject,
                     selectedId = selectedLayerId,
@@ -996,7 +1160,14 @@ private fun PrismApp() {
                             }
                         }
                     },
-                    onImportSvg = { svgPicker.launch(arrayOf("image/svg+xml", "*/*")) },
+                    onImportSvg = {
+                        svgReplaceId = null
+                        svgPicker.launch(arrayOf("image/svg+xml", "*/*"))
+                    },
+                    onReplaceSvg = {
+                        svgReplaceId = selectedLayerId
+                        svgPicker.launch(arrayOf("image/svg+xml", "*/*"))
+                    },
                     onPickLayerImage = { layerImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     onAddCustomAsset = { alias ->
                         pendingAssetAlias = alias
@@ -1072,6 +1243,124 @@ private fun PrismApp() {
                     }) { Text("Importar sem ações") }
                 }
             )
+        }
+
+        pendingDuplicate?.let { (incoming, existing) ->
+            val kind = if (incoming.isWidget) "widget" else "tela"
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = {
+                    pendingDuplicate = null
+                    scope.launch { dropImportFolder(incoming.id) }
+                },
+                title = { Text("\"${existing.title}\" já existe") },
+                text = { Text("Você já tem esta $kind na biblioteca. Substituir troca a versão atual pela importada; manter os dois cria uma cópia com outro nome.") },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        pendingDuplicate = null
+                        scope.launch {
+                            val replaced = ImportDedupe.replacing(incoming, existing)
+                            finishImport(replaced, duplicateResolved = true)
+                            if (!replaced.isWidget && replaced.id == activeApplied.id) applyAndBake(replaced)
+                            val others = (themes + widgets).filter { it.id != existing.id } + replaced
+                            dropImportFolder(existing.id, others)
+                        }
+                    }) { Text("Substituir") }
+                },
+                dismissButton = {
+                    Row {
+                        androidx.compose.material3.TextButton(onClick = {
+                            pendingDuplicate = null
+                            scope.launch { dropImportFolder(incoming.id) }
+                        }) { Text("Cancelar") }
+                        androidx.compose.material3.TextButton(onClick = {
+                            pendingDuplicate = null
+                            scope.launch {
+                                finishImport(
+                                    ImportDedupe.keepingBoth(incoming, if (incoming.isWidget) widgets else themes),
+                                    duplicateResolved = true
+                                )
+                            }
+                        }) { Text("Manter os dois") }
+                    }
+                }
+            )
+        }
+
+        pendingRestore?.let { items ->
+            val withExternal = remember(items) { items.count { it.externalTouchLayers().isNotEmpty() } }
+            val views = items.count { !it.isWidget }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { pendingRestore = null },
+                title = { Text("Restaurar backup?") },
+                text = {
+                    Text(
+                        "Vão entrar $views ${if (views == 1) "view" else "views"} e ${items.size - views} " +
+                            "${if (items.size - views == 1) "widget" else "widgets"} como itens novos; nada do que já existe é apagado." +
+                            if (withExternal > 0) "\n\n$withExternal ${if (withExternal == 1) "item tem" else "itens têm"} toques que abrem apps ou links. " +
+                                "Só mantenha se o backup é seu ou de alguém de confiança." else ""
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        pendingRestore = null
+                        scope.launch { finishRestore(items) }
+                    }) { Text(if (withExternal > 0) "Restaurar com ações" else "Restaurar") }
+                },
+                dismissButton = {
+                    if (withExternal > 0) {
+                        androidx.compose.material3.TextButton(onClick = {
+                            pendingRestore = null
+                            scope.launch { finishRestore(items.map { it.withoutExternalTouchActions() }) }
+                        }) { Text("Restaurar sem ações") }
+                    } else {
+                        androidx.compose.material3.TextButton(onClick = { pendingRestore = null }) { Text("Cancelar") }
+                    }
+                }
+            )
+        }
+
+        crashReport?.let { report ->
+            val dismiss = {
+                CrashLog.clear(ctx)
+                crashReport = null
+            }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = dismiss,
+                title = { Text("O app fechou da última vez") },
+                text = {
+                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                        Text("Copie e envie este relatório para corrigir o problema.", fontSize = 13.sp)
+                        Spacer(Modifier.height(8.dp))
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(report, fontSize = 10.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        ctx.getSystemService(android.content.ClipboardManager::class.java)
+                            ?.setPrimaryClip(android.content.ClipData.newPlainText("PrismLock crash", report))
+                        dismiss()
+                    }) { Text("Copiar") }
+                },
+                dismissButton = { TextButton(onClick = dismiss) { Text("Fechar") } }
+            )
+        }
+
+        busyLabel?.let { label ->
+            Dialog(onDismissRequest = {}) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xEC141418))
+                        .padding(horizontal = 22.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Text(label, color = Color.White)
+                }
+            }
         }
 
         if (isBaking) {

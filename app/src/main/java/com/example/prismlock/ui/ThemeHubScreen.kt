@@ -54,6 +54,10 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SettingsBackupRestore
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PushPin
@@ -268,6 +272,8 @@ fun ThemeHubScreen(
     onCreateWidget: (String) -> Unit = {},
     onImportTheme: () -> Unit,
     onImportFolderTheme: () -> Unit = {},
+    onBackupAll: () -> Unit = {},
+    onRestoreBackup: () -> Unit = {},
     onEditTheme: (Project) -> Unit,
     onEditWidget: (Project) -> Unit = {},
     onApplyTheme: (Project) -> Unit,
@@ -277,7 +283,8 @@ fun ThemeHubScreen(
     onReplayHero: () -> Unit = {},
     showBatteryPrompt: Boolean = false,
     onDismissBatteryPrompt: () -> Unit = {},
-    onRequestIgnoreBatteryOptimizations: () -> Unit = {}
+    onRequestIgnoreBatteryOptimizations: () -> Unit = {},
+    onCommitGlobals: (Project) -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val appCtx = ctx.applicationContext
@@ -322,6 +329,7 @@ fun ThemeHubScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var newThemeName by remember { mutableStateOf("") }
     var showImportMenu by remember { mutableStateOf(false) }
+    var showPowerSettings by remember { mutableStateOf(false) }
 
     DisposableEffect(cardRenderer) {
         onDispose {
@@ -676,8 +684,8 @@ fun ThemeHubScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                MIcons.Rounded.FileDownload,
-                                contentDescription = "Importar",
+                                MIcons.Rounded.Settings,
+                                contentDescription = "Configurações",
                                 tint = PrismColors.PureWhite,
                                 modifier = Modifier.size(19.dp)
                             )
@@ -702,6 +710,42 @@ fun ThemeHubScreen(
                                 onClick = {
                                     showImportMenu = false
                                     onImportFolderTheme()
+                                }
+                            )
+                            androidx.compose.material3.HorizontalDivider(color = PrismColors.GlassBorder)
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(MIcons.Rounded.Backup, null, tint = PrismColors.PureWhite, modifier = Modifier.size(18.dp)) },
+                                text = {
+                                    Column {
+                                        Text("Backup completo", color = PrismColors.PureWhite, fontSize = 13.sp)
+                                        Text("Todas as views e widgets num arquivo só", color = PrismColors.MutedZinc, fontSize = 11.sp)
+                                    }
+                                },
+                                onClick = {
+                                    showImportMenu = false
+                                    onBackupAll()
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(MIcons.Rounded.SettingsBackupRestore, null, tint = PrismColors.PureWhite, modifier = Modifier.size(18.dp)) },
+                                text = { Text("Restaurar backup", color = PrismColors.PureWhite, fontSize = 13.sp) },
+                                onClick = {
+                                    showImportMenu = false
+                                    onRestoreBackup()
+                                }
+                            )
+                            androidx.compose.material3.HorizontalDivider(color = PrismColors.GlassBorder)
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(MIcons.Rounded.BatterySaver, null, tint = PrismColors.PureWhite, modifier = Modifier.size(18.dp)) },
+                                text = {
+                                    Column {
+                                        Text("Desempenho e bateria", color = PrismColors.PureWhite, fontSize = 13.sp)
+                                        Text("Economia e FPS do vídeo", color = PrismColors.MutedZinc, fontSize = 11.sp)
+                                    }
+                                },
+                                onClick = {
+                                    showImportMenu = false
+                                    showPowerSettings = true
                                 }
                             )
                         }
@@ -1054,6 +1098,13 @@ fun ThemeHubScreen(
 
             Spacer(Modifier.weight(0.45f))
 
+            if (currentTheme != null) {
+                HubQuickGlobals(
+                    project = currentTheme,
+                    onCommit = onCommitGlobals
+                )
+            }
+
             // Modern Borderless Frosted Floating Pill Dock with Circular Icons
             if (currentTheme != null) {
                 Row(
@@ -1134,6 +1185,10 @@ fun ThemeHubScreen(
                     }
                 }
             }
+        }
+
+        if (showPowerSettings) {
+            PowerSettingsDialog(onDismiss = { showPowerSettings = false })
         }
 
         // Frosted monochrome confirmation dialog for Delete

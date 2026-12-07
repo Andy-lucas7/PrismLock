@@ -59,7 +59,12 @@ object MediaImporter {
         }
     }
 
-    suspend fun importToAppStorage(ctx: Context, uri: Uri): Uri? = withContext(Dispatchers.IO) {
+    /**
+     * Copia a mídia para o armazenamento do app. Vídeos acima de 1080p no lado curto são reduzidos uma vez
+     * aqui ([VideoTranscoder]); se a redução falhar, fica o original (o renderer ainda limita a 1080).
+     * [onVideoProgress] recebe 0..100 só quando há redução.
+     */
+    suspend fun importToAppStorage(ctx: Context, uri: Uri, onVideoProgress: (Int) -> Unit = {}): Uri? = withContext(Dispatchers.IO) {
         val appCtx = ctx.applicationContext
         val dir = File(appCtx.filesDir, MEDIA_DIR).apply { mkdirs() }
         val mime = runCatching { appCtx.contentResolver.getType(uri) }.getOrNull()
@@ -83,6 +88,7 @@ object MediaImporter {
                 tmp.copyTo(out, overwrite = true)
                 tmp.delete()
             }
+            if (ext in VIDEO_EXTS) downscaleVideoIfLarge(appCtx, out, dir, unique, onVideoProgress)?.let { return@withContext Uri.fromFile(it) }
             Uri.fromFile(out)
         } catch (e: Exception) {
             runCatching { tmp.delete() }
@@ -90,6 +96,22 @@ object MediaImporter {
             Log.w(TAG, "Failed to import media from $uri", e)
             null
         }
+    }
+
+    private suspend fun downscaleVideoIfLarge(ctx: Context, src: File, dir: File, unique: String, onProgress: (Int) -> Unit): File? {
+        val (w, h) = VideoTranscoder.displaySize(src) ?: return null
+        val (tw, th) = VideoTranscoder.targetSize(w, h) ?: return null
+        val dst = File(dir, "${unique}_1080.mp4")
+        onProgress(0)
+        val ok = runCatching { VideoTranscoder.downscale(ctx, src, dst, tw, th, onProgress) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) { dst.delete(); throw it } }
+            .getOrDefault(false)
+        if (!ok) {
+            dst.delete()
+            return null
+        }
+        src.delete()
+        return dst
     }
 
     fun isManagedMediaUri(ctx: Context, uriStr: String?): Boolean {

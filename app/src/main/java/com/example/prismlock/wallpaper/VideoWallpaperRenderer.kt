@@ -64,6 +64,13 @@ class VideoWallpaperRenderer(
     private val lock = Any()
     private val frameLock = Any()
 
+    /** Limite de quadros entregues (ns entre quadros; 0 = FPS original). Quadros pulados não passam pelo blur nem redesenham o wallpaper. */
+    @Volatile var minFrameIntervalNs: Long = 0L
+
+    /** Sem camadas de vidro/cristal o quadro desfocado não é usado: pula o passe de blur inteiro (2 FBOs + 1 swap por quadro). */
+    @Volatile var frostedEnabled: Boolean = true
+    private val frameGate = FrameGate()
+
     private var glThread: HandlerThread? = null
     private var glHandler: Handler? = null
 
@@ -128,6 +135,11 @@ class VideoWallpaperRenderer(
     @Volatile private var videoW = 0
     @Volatile private var videoH = 0
     @Volatile private var blurStrength = 1.0f
+    @Volatile private var trimStartMs = 0L
+    @Volatile private var trimEndMs = 0L
+    @Volatile private var trimLoop = true
+    /** Modo "tocar uma vez": chegou ao fim do trecho e fica parado até a fonte ser recriada. */
+    @Volatile private var frozen = false
 
     private var activeSharp: BufferSlot? = null
     private var staleSharp: BufferSlot? = null
@@ -156,15 +168,60 @@ class VideoWallpaperRenderer(
         }
     }
 
+    /**
+     * Define o trecho [startMs]..[endMs] (0 = fim do arquivo). Mudança no trecho reinicia do começo dele.
+     * Deve vir antes de [setSource] para o primeiro quadro já sair no ponto certo.
+     */
+    fun setTrim(startMs: Long, endMs: Long, loop: Boolean) {
+        val s = startMs.coerceAtLeast(0L)
+        val e = if (endMs > s) endMs else 0L
+        synchronized(lock) {
+            if (released) return
+            if (s == trimStartMs && e == trimEndMs && loop == trimLoop) return
+            trimStartMs = s
+            trimEndMs = e
+            trimLoop = loop
+            frozen = false
+            glHandler?.post {
+                val mp = mediaPlayer ?: return@post
+                if (!prepared) return@post
+                runCatching {
+                    mp.isLooping = nativeLoop()
+                    mp.seekTo(trimStartMs, MediaPlayer.SEEK_CLOSEST)
+                    if (shouldPlay && !mp.isPlaying) mp.start()
+                }
+            }
+        }
+    }
+
+    private fun nativeLoop(): Boolean = trimLoop && trimStartMs <= 0L && trimEndMs <= 0L
+
+    /** Chamado a cada quadro decodificado: aplica o fim do trecho (repete ou congela). */
+    private fun enforceTrimEndOnGl() {
+        val end = trimEndMs
+        if (end <= 0L || !prepared || frozen) return
+        val mp = mediaPlayer ?: return
+        runCatching {
+            if (mp.isPlaying && mp.currentPosition >= end) {
+                if (trimLoop) {
+                    mp.seekTo(trimStartMs, MediaPlayer.SEEK_CLOSEST)
+                } else {
+                    mp.pause()
+                    frozen = true
+                }
+            }
+        }
+    }
+
     fun play() {
         synchronized(lock) {
             if (released) return
             shouldPlay = true
             glHandler?.post {
                 val mp = mediaPlayer ?: return@post
-                if (prepared && !mp.isPlaying) {
+                if (prepared && !mp.isPlaying && !frozen) {
                     runCatching {
-                        mp.isLooping = true
+                        mp.isLooping = nativeLoop()
                         mp.setVolume(0f, 0f)
                         mp.start()
                     }
@@ -193,7 +250,7 @@ class VideoWallpaperRenderer(
                 if (prepared) {
                     runCatching {
                         if (mp.isPlaying) mp.pause()
-                        mp.seekTo(0, MediaPlayer.SEEK_CLOSEST_SYNC)
+                        mp.seekTo(trimStartMs, MediaPlayer.SEEK_CLOSEST_SYNC)
                     }
                 }
             }
@@ -324,11 +381,11 @@ class VideoWallpaperRenderer(
         val winAttribs = intArrayOf(EGL14.EGL_NONE)
 
         val sReader = ImageReader.newInstance(
-            w, h, PixelFormat.RGBA_8888, 5,
+            w, h, PixelFormat.RGBA_8888, 4,
             HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT
         )
         val fReader = ImageReader.newInstance(
-            bw, bh, PixelFormat.RGBA_8888, 5,
+            bw, bh, PixelFormat.RGBA_8888, 4,
             HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT
         )
         sharpReader = sReader
@@ -347,6 +404,8 @@ class VideoWallpaperRenderer(
         decoderSurface = surf
 
         prepared = false
+        frozen = false
+        frameGate.reset()
         videoW = 0
         videoH = 0
 
@@ -360,7 +419,7 @@ class VideoWallpaperRenderer(
                 mp.setDataSource(context, parsedUri)
             }
             mp.setSurface(surf)
-            mp.isLooping = true
+            mp.isLooping = nativeLoop()
             mp.setVolume(0f, 0f)
             mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING)
             mp.setOnVideoSizeChangedListener { _, vw, vh ->
@@ -376,13 +435,14 @@ class VideoWallpaperRenderer(
                     videoW = player.videoWidth.coerceAtLeast(1)
                     videoH = player.videoHeight.coerceAtLeast(1)
                     player.setVolume(0f, 0f)
-                    player.isLooping = true
+                    player.isLooping = nativeLoop()
                     runCatching {
                         if (shouldPlay) {
+                            if (trimStartMs > 0L) player.seekTo(trimStartMs, MediaPlayer.SEEK_CLOSEST)
                             player.start()
                         } else {
-                            // Seek frame 0 and pause cleanly so keyframe renders immediately without playback
-                            player.seekTo(0)
+                            // Primeiro quadro do trecho e pausa, para aparecer na hora sem tocar.
+                            player.seekTo(trimStartMs, MediaPlayer.SEEK_CLOSEST)
                             player.start()
                             glHandler?.postDelayed({
                                 if (!shouldPlay && !released && mediaPlayer === player) {
@@ -391,6 +451,17 @@ class VideoWallpaperRenderer(
                             }, 80L)
                         }
                     }
+                }
+            }
+            mp.setOnCompletionListener { player ->
+                if (released || mediaPlayer !== player) return@setOnCompletionListener
+                if (trimLoop) {
+                    runCatching {
+                        player.seekTo(trimStartMs, MediaPlayer.SEEK_CLOSEST)
+                        if (shouldPlay) player.start()
+                    }
+                } else {
+                    frozen = true
                 }
             }
             mp.setOnErrorListener { player, what, extra ->
@@ -417,6 +488,8 @@ class VideoWallpaperRenderer(
             st.getTransformMatrix(stMatrix)
         }.onFailure { return }
 
+        enforceTrimEndOnGl()
+        if (!frameGate.accept(st.timestamp, minFrameIntervalNs)) return
         updateCenterCropVertices(targetW, targetH, videoW, videoH)
 
         // Pass 1: sharp OES -> sharpEglSurface (full baseW x baseH)
@@ -428,6 +501,8 @@ class VideoWallpaperRenderer(
         EGLExt.eglPresentationTimeANDROID(eglDisplay, sharpEglSurface, System.nanoTime())
         EGL14.eglSwapBuffers(eglDisplay, sharpEglSurface)
 
+        val withFrosted = frostedEnabled
+        if (withFrosted) {
         // Pass 2: downscale OES -> FBO_A -> H-Blur FBO_B -> V-Blur frostedEglSurface
         EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboA)
@@ -449,9 +524,12 @@ class VideoWallpaperRenderer(
         drawQuadBlur(texB, 0f, step / blurH.toFloat())
         EGLExt.eglPresentationTimeANDROID(eglDisplay, frostedEglSurface, System.nanoTime())
         EGL14.eglSwapBuffers(eglDisplay, frostedEglSurface)
+        } else {
+            EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)
+        }
 
         val newSharpImg = sReader.acquireLatestImage()
-        val newFrostedImg = fReader.acquireLatestImage()
+        val newFrostedImg = if (withFrosted) fReader.acquireLatestImage() else null
         if (newSharpImg == null) {
             newFrostedImg?.close()
             return

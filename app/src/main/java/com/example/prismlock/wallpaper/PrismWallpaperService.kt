@@ -26,6 +26,7 @@ import android.view.SurfaceHolder
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 import com.example.prismlock.data.EnvProvider
+import com.example.prismlock.data.PowerSettings
 import com.example.prismlock.data.ProjectStore
 import com.example.prismlock.data.launchSafe
 import com.example.prismlock.engine.FontManager
@@ -37,6 +38,7 @@ import com.example.prismlock.model.Cond
 import com.example.prismlock.model.Fill
 import com.example.prismlock.model.LayerType
 import com.example.prismlock.model.Project
+import com.example.prismlock.model.VideoTrim
 import com.example.prismlock.model.flatten
 import com.example.prismlock.widget.PrismWidgetProvider
 import kotlinx.coroutines.CoroutineScope
@@ -101,6 +103,7 @@ class PrismWallpaperService : WallpaperService() {
         private val sceneMutex = Mutex()
         private val wakeInterpolator = OvershootInterpolator(1.08f)
         private val linearInterpolator = LinearInterpolator()
+        private val unlockInterpolator = android.view.animation.PathInterpolator(0.22f, 0f, 0f, 1f)
 
         private var project = Project()
             set(value) {
@@ -182,6 +185,9 @@ class PrismWallpaperService : WallpaperService() {
             }
         }
         @Volatile private var isVideoActive = false
+        private var power = PowerSettings()
+        /** Economia de bateria ativa: sem vídeo ao vivo (fica o quadro baked) e sem sensores de parallax. */
+        private var saverOn = false
         @Volatile private var failedVideoUri: String? = null
         @Volatile private var videoAdaptiveColor = 0xFF9AC5FF.toInt()
 
@@ -189,7 +195,7 @@ class PrismWallpaperService : WallpaperService() {
             val m = project.motion
             val locked = isPreview || isDeviceLocked()
             val shouldRun = !isDestroyed && surfaceVisible && isVisible && isCurrentEngine() &&
-                !isVideoActive && m.enabled && !project.isWidget && (locked || m.homeScreen)
+                !isVideoActive && !saverOn && m.enabled && !project.isWidget && (locked || m.homeScreen)
             if (!shouldRun) {
                 stopMotionEngine()
                 return
@@ -285,6 +291,7 @@ class PrismWallpaperService : WallpaperService() {
                 Intent.ACTION_BATTERY_CHANGED -> {
                     val prev = EnvProvider.env.value
                     if (EnvProvider.applyBattery(intent)) {
+                        recomputeSaver()
                         val cur = EnvProvider.env.value
                         if (isInteractive() && (prev.battery != cur.battery || prev.charging != cur.charging)) {
                             refreshWidgetsIfHomeVisible()
@@ -317,6 +324,7 @@ class PrismWallpaperService : WallpaperService() {
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     EnvProvider.refreshBattery(this@PrismWallpaperService)
+                    saverOn = computeSaver()
                     syncLiveReceiver()
                     syncVideoPlaybackState()
                     syncMotionState()
@@ -362,6 +370,12 @@ class PrismWallpaperService : WallpaperService() {
                 ACTION_NEXT_WALLPAPER -> {
                     if (!isPreview) advanceWallpaper()
                 }
+                ProjectStore.ACTION_POWER_SETTINGS -> {
+                    power = ProjectStore.readPowerSettings(this@PrismWallpaperService, fresh = true)
+                    videoRenderer?.minFrameIntervalNs = power.minFrameIntervalNs()
+                    recomputeSaver()
+                }
+                PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> recomputeSaver()
                 WallpaperBaker.ACTION_BAKED_READY, ProjectStore.ACTION_RELOAD_PROJECT -> {
                     scope.launchSafe {
                         project = ProjectStore.readActiveProject(this@PrismWallpaperService)
@@ -403,14 +417,18 @@ class PrismWallpaperService : WallpaperService() {
                 addAction(WallpaperBaker.ACTION_BAKED_READY)
                 addAction(ProjectStore.ACTION_RELOAD_PROJECT)
                 addAction(ACTION_NEXT_WALLPAPER)
+                addAction(ProjectStore.ACTION_POWER_SETTINGS)
+                addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             }
             registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            power = ProjectStore.readPowerSettings(this@PrismWallpaperService, fresh = true)
 
             EnvProvider.refreshBattery(this@PrismWallpaperService)
             EnvProvider.refreshAlarm(this@PrismWallpaperService)
             EnvProvider.refreshAudio(this@PrismWallpaperService)
             EnvProvider.refreshNetwork(this@PrismWallpaperService)
             EnvProvider.update { it.copy(locked = isDeviceLocked()) }
+            saverOn = computeSaver()
 
             initJob = scope.launchSafe {
                 val loaded = ProjectStore.readActiveProject(this@PrismWallpaperService)
@@ -694,8 +712,21 @@ class PrismWallpaperService : WallpaperService() {
             super.onDestroy()
         }
 
+        private fun computeSaver(): Boolean {
+            val env = EnvProvider.env.value
+            return power.saverActive(powerManager?.isPowerSaveMode == true, env.battery, env.charging)
+        }
+
+        private fun recomputeSaver() {
+            val on = computeSaver()
+            if (on == saverOn) return
+            saverOn = on
+            syncVideoPlaybackState()
+            syncMotionState()
+        }
+
         private fun canPlayVideo(): Boolean {
-            if (!isVideoActive || isDestroyed || !isCurrentEngine()) return false
+            if (!isVideoActive || isDestroyed || !isCurrentEngine() || saverOn) return false
             if (!isVisible || !surfaceVisible) return false
             if (powerManager?.isInteractive != true) return false
             if (!isPreview && !isDeviceLocked()) return false
@@ -711,14 +742,22 @@ class PrismWallpaperService : WallpaperService() {
             if (canPlayVideo()) {
                 val uri = currentUri ?: return
                 val vr = videoRenderer ?: ensureVideoRenderer().also {
+                    applyVideoTrim(it, uri)
                     it.setSource(uri, baseW, baseH, WallpaperBaker.resolvePrimaryBlurPx(project, baseW / 1080f))
                 }
+                vr.minFrameIntervalNs = power.minFrameIntervalNs()
+                vr.frostedEnabled = project.layers.flatten().any { (n, _) -> !n.hidden && (n.fill == Fill.GLASS || n.fill == Fill.CRYSTAL) }
                 vr.play()
             } else {
                 // Fora da tela de bloqueio visível o vídeo não aparece: libera MediaPlayer, contexto EGL e
                 // HardwareBuffers. O frame baked (cachedScene / bgBitmap) cobre a tela até o próximo play.
                 releaseVideoPipeline()
             }
+        }
+
+        private fun applyVideoTrim(vr: VideoWallpaperRenderer, uri: String) {
+            val t = project.videoTrims[WallpaperCarousel.imageKey(this@PrismWallpaperService, uri)] ?: VideoTrim()
+            vr.setTrim(t.startMs, t.endMs, t.loop)
         }
 
         private fun releaseVideoPipeline() {
@@ -946,6 +985,7 @@ class PrismWallpaperService : WallpaperService() {
                 }
                 if (video) {
                     videoAdaptiveColor = renderer.extractAdaptiveColor(bgBitmap)
+                    videoRenderer?.let { applyVideoTrim(it, uri) }
                     videoRenderer?.setSource(uri, baseW, baseH, WallpaperBaker.resolvePrimaryBlurPx(project, baseW / 1080f))
                 } else {
                     releaseVideoPipeline()
@@ -956,6 +996,7 @@ class PrismWallpaperService : WallpaperService() {
                 isVideoActive = video
                 if (video) {
                     depthMask = null
+                    videoRenderer?.let { applyVideoTrim(it, uri) }
                     videoRenderer?.setSource(uri, baseW, baseH, WallpaperBaker.resolvePrimaryBlurPx(project, baseW / 1080f))
                 } else {
                     releaseVideoPipeline()
@@ -1073,6 +1114,11 @@ class PrismWallpaperService : WallpaperService() {
                     drawOnce()
                 }
                 addListener(object : AnimatorListenerAdapter() {
+                    // Animação interrompida não pode deixar o relógio parado em 96% do tamanho e deslocado.
+                    override fun onAnimationCancel(animation: Animator) {
+                        wakeProgress = 1f
+                    }
+
                     override fun onAnimationEnd(animation: Animator) {
                         if (isCurrentEngine() && wakeProgress >= 0.998f) {
                             scope.launchSafe { trimAndReleaseBuffers() }
@@ -1093,9 +1139,10 @@ class PrismWallpaperService : WallpaperService() {
             }
             stopAnimations()
             val startAlpha = lockAlpha
+            val style = project.unlockStyle
             activeAnimator = ValueAnimator.ofFloat(startAlpha, 0f).apply {
-                duration = 260L
-                interpolator = linearInterpolator
+                duration = com.example.prismlock.engine.UnlockTransition.durationMs(style)
+                interpolator = if (style == com.example.prismlock.model.UnlockStyle.FADE) linearInterpolator else unlockInterpolator
                 addUpdateListener { anim ->
                     if (!surfaceVisible || !isVisible || !isCurrentEngine()) {
                         anim.cancel()

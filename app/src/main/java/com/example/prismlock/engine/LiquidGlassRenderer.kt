@@ -43,6 +43,7 @@ import com.example.prismlock.model.LayerNode
 import com.example.prismlock.model.LayerType
 import com.example.prismlock.model.Project
 import com.example.prismlock.model.ShapeKind
+import com.example.prismlock.model.UnlockStyle
 import com.example.prismlock.model.collectNestedChildIds
 import com.example.prismlock.model.flatten
 import com.example.prismlock.wallpaper.WallpaperCarousel
@@ -206,6 +207,7 @@ class LiquidGlassRenderer {
     }
 
     private val workspaces = ThreadLocal.withInitial { Workspace() }
+    private val unlockFx = UnlockTransition()
     private val ws: Workspace get() = workspaces.get()!!
     private val generatingAssets = ThreadLocal<Boolean>()
 
@@ -713,7 +715,7 @@ class LiquidGlassRenderer {
         var mainBounds: RectF? = null
 
         for (node in project.layers) {
-            if (node.parentId != null || node.id in nestedChildIds) continue
+            if (node.id in nestedChildIds) continue
             if (!drawnIds.add(node.id)) continue
             if (!isVisible(node, env, now, globals)) continue
             val isLockOnly = node.cond == Cond.LOCK_ONLY
@@ -823,7 +825,7 @@ class LiquidGlassRenderer {
             alpha = effNode.opacity * condAlpha * wakeProgress.coerceIn(0f, 1f),
             wakeDy = wakeOffset,
             wakeScale = wakeScale,
-            restPoseKey = "${effNode.x},${effNode.y},${effNode.anchor},${effNode.align},${effNode.scale},${effNode.rotation},${box.dxPx},${box.dyPx}",
+            restPoseKey = "${effNode.x},${effNode.y},${effNode.anchor},${effNode.align},${effNode.scale},${effNode.rotation},${effNode.flipX},${effNode.flipY},${box.dxPx},${box.dyPx}",
             hits = hits
         )
         return MeasuredBounds(box.w, box.h)
@@ -978,6 +980,7 @@ class LiquidGlassRenderer {
                 localMat.preTranslate(cx, cy)
                 if (node.rotation != 0f) localMat.preRotate(node.rotation)
                 if (node.scale != 1f) localMat.preScale(node.scale, node.scale)
+                if (node.flipX || node.flipY) localMat.preScale(if (node.flipX) -1f else 1f, if (node.flipY) -1f else 1f)
                 localMat.preTranslate(-m.w * 0.5f, -m.h * 0.5f)
 
                 if (node.type == LayerType.STACK) {
@@ -993,7 +996,7 @@ class LiquidGlassRenderer {
                         prepareNode(
                             m = cm,
                             parentMat = childBase,
-                            restPoseKey = "$restPoseKey|${node.dir},${node.align},$gap,$idx,$kx,$ky,${child.scale},${child.rotation},${cm.dxPx},${cm.dyPx}"
+                            restPoseKey = "$restPoseKey|${node.dir},${node.align},$gap,$idx,$kx,$ky,${child.scale},${child.rotation},${child.flipX},${child.flipY},${cm.dxPx},${cm.dyPx}"
                         )
                         cur += (if (node.dir == Dir.VERTICAL) cm.h else cm.w) + gap
                     }
@@ -1018,14 +1021,14 @@ class LiquidGlassRenderer {
 
             val nestedChildIds = project.layers.collectNestedChildIds()
             for (node in project.layers) {
-                if (node.parentId != null || node.id in nestedChildIds) continue
+                if (node.id in nestedChildIds) continue
                 if (!isVisible(node, env, now, globals) || node.type == LayerType.DEPTH) continue
                 val box = measureNode(node, u, env, now, globals, workPaint, workMat)
                 val eff = box.resolvedNode
                 prepareNode(
                     m = box,
                     parentMat = Matrix(),
-                    restPoseKey = "${eff.x},${eff.y},${eff.anchor},${eff.align},${eff.scale},${eff.rotation},${box.dxPx},${box.dyPx}"
+                    restPoseKey = "${eff.x},${eff.y},${eff.anchor},${eff.align},${eff.scale},${eff.rotation},${eff.flipX},${eff.flipY},${box.dxPx},${box.dyPx}"
                 )
             }
         } finally {
@@ -1140,7 +1143,7 @@ class LiquidGlassRenderer {
         val frontNodes = ArrayList<LayerNode>(4)
         val seenIds = HashSet<String>(project.layers.size * 2)
         project.layers.forEachIndexed { idx, node ->
-            if (node.parentId != null || node.id in nestedChildIds) return@forEachIndexed
+            if (node.id in nestedChildIds) return@forEachIndexed
             if (!seenIds.add(node.id)) return@forEachIndexed
             if (node.type == LayerType.DEPTH) return@forEachIndexed
             if (!isVisible(node, env, now, globals)) return@forEachIndexed
@@ -1365,6 +1368,11 @@ class LiquidGlassRenderer {
             canvas.drawRect(dstRectF, dimPaint)
         }
 
+        if (project.unlockStyle != UnlockStyle.FADE && !project.isWidget && la < 0.998f) {
+            drawUnlockPanel(canvas, project, scene, baseSharp, depthMask, 1f - la, targetW, targetH)
+            return
+        }
+
         if (!hasMotion && scene.isSingleCompleteFrame() && completeBmp != null && !completeBmp.isRecycled) {
             val combinedAlpha = (la * 255f).roundToInt().coerceIn(0, 255)
             if (combinedAlpha > 0) {
@@ -1433,6 +1441,42 @@ class LiquidGlassRenderer {
             canvas.translate(-cx, -cy)
             canvas.drawBitmap(overlayBmp, null, dstRectF, filterPaint)
             canvas.restore()
+        }
+    }
+
+    /** Tela de bloqueio inteira (fundo + camadas) saindo como porta, subindo ou aproximando. */
+    private fun drawUnlockPanel(
+        canvas: Canvas,
+        project: Project,
+        scene: BakedMinuteScene,
+        baseSharp: Bitmap?,
+        depthMask: Bitmap?,
+        t: Float,
+        targetW: Int,
+        targetH: Int
+    ) {
+        val style = project.unlockStyle
+        val alpha = (unlockFx.panelAlpha(style, t) * 255f).roundToInt().coerceIn(0, 255)
+        if (alpha == 0) return
+        val complete = scene.completeLockscreenBitmap?.takeIf { !it.isRecycled }
+        unlockFx.drawPanel(canvas, style, t, targetW.toFloat(), targetH.toFloat()) { c ->
+            filterPaint.reset()
+            filterPaint.isAntiAlias = true
+            filterPaint.isFilterBitmap = true
+            filterPaint.alpha = alpha
+            if (complete != null) {
+                c.drawBitmap(complete, null, dstRectF, filterPaint)
+            } else {
+                if (baseSharp != null && !baseSharp.isRecycled) c.drawBitmap(baseSharp, null, dstRectF, filterPaint)
+                if (project.dim > 0.005f) {
+                    dimPaint.color = Color.argb((project.dim.coerceIn(0f, 0.8f) * alpha).roundToInt(), 0, 0, 0)
+                    c.drawRect(dstRectF, dimPaint)
+                }
+                if (!scene.clockLayerBitmap.isRecycled) c.drawBitmap(scene.clockLayerBitmap, null, dstRectF, filterPaint)
+                if (scene.showDepth && depthMask != null && !depthMask.isRecycled) c.drawBitmap(depthMask, null, dstRectF, filterPaint)
+                val overlay = scene.overlayLayerBitmap
+                if (overlay != null && !overlay.isRecycled) c.drawBitmap(overlay, null, dstRectF, filterPaint)
+            }
         }
     }
 
@@ -2032,6 +2076,7 @@ class LiquidGlassRenderer {
         canvas.translate(cx, cy)
         if (node.rotation != 0f) canvas.rotate(node.rotation)
         if (sc != 1f) canvas.scale(sc, sc)
+        if (node.flipX || node.flipY) canvas.scale(if (node.flipX) -1f else 1f, if (node.flipY) -1f else 1f)
         canvas.translate(-m.w / 2f, -m.h / 2f)
 
         @Suppress("DEPRECATION")
@@ -2069,7 +2114,7 @@ class LiquidGlassRenderer {
                     alpha = alpha * child.opacity,
                     wakeDy = 0f,
                     wakeScale = 1f,
-                    restPoseKey = "$restPoseKey|${node.dir},${node.align},$gap,$idx,$kx,$ky,${child.scale},${child.rotation},${cm.dxPx},${cm.dyPx}",
+                    restPoseKey = "$restPoseKey|${node.dir},${node.align},$gap,$idx,$kx,$ky,${child.scale},${child.rotation},${child.flipX},${child.flipY},${cm.dxPx},${cm.dyPx}",
                     hits = hits,
                     originX = kx,
                     originY = ky

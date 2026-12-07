@@ -198,7 +198,7 @@ object KustomFormulaEngine {
         if ('$' in trimmed || '{' in trimmed) {
             val evaluated = Dynamic.eval(trimmed, env, now, globals).trim().removeSuffix("%").trim()
             evaluated.toDoubleOrNull()?.let { return it }
-            runCatching { Expr(evaluated, Dynamic.vars(env, now, globals)).parse() }.getOrNull()?.let { return it }
+            evalMath(evaluated, Dynamic.vars(env, now, globals), env, now, globals)?.let { return it }
         }
         val inner = if (trimmed.startsWith("$") && trimmed.endsWith("$") && trimmed.length >= 2) {
             trimmed.substring(1, trimmed.length - 1)
@@ -209,6 +209,22 @@ object KustomFormulaEngine {
             val v = Parser(inner, env, now, globals).parseExpr()
             v.num ?: v.text.toDoubleOrNull()
         }.getOrNull()
+    }
+
+    /**
+     * Conta numérica com variáveis (bat, hour, wifi…): é o avaliador das tags {=conta}.
+     * Devolve null se o resultado não for número.
+     */
+    fun evalMath(
+        expr: String,
+        vars: Map<String, Double>,
+        env: Env,
+        now: LocalDateTime,
+        globals: Map<String, String> = emptyMap()
+    ): Double? {
+        val locals = HashMap<String, KVal>(vars.size)
+        for ((k, v) in vars) locals[k] = KVal(v.toString(), v)
+        return runCatching { Parser(expr, env, now, globals, locals).parseExpr().num }.getOrNull()
     }
 
     fun evalTruthy(
@@ -316,7 +332,17 @@ object KustomFormulaEngine {
     ) {
         private var p = 0
 
-        fun parseExpr(): KVal = parseOr()
+        fun parseExpr(): KVal = parseTernary()
+
+        /** cond ? a : b (também usado pelas tags {=conta}). */
+        private fun parseTernary(): KVal {
+            val cond = parseOr()
+            if (!eat("?")) return cond
+            val a = parseTernary()
+            if (!eat(":")) return a
+            val b = parseTernary()
+            return if (cond.isTruthy) a else b
+        }
 
         private fun ws() {
             while (p < src.length && src[p].isWhitespace()) p++
@@ -409,21 +435,28 @@ object KustomFormulaEngine {
             }
         }
 
+        private fun parsePow(): KVal {
+            val base = parseUnary()
+            if (!eat("^")) return base
+            val exp = parsePow()
+            return KVal.ofNum((base.num ?: 0.0).pow(exp.num ?: 1.0))
+        }
+
         private fun parseMul(): KVal {
-            var left = parseUnary()
+            var left = parsePow()
             while (true) {
                 when {
                     eat("*") -> {
-                        val right = parseUnary()
+                        val right = parsePow()
                         left = KVal.ofNum((left.num ?: 0.0) * (right.num ?: 0.0))
                     }
                     eat("/") -> {
-                        val right = parseUnary()
+                        val right = parsePow()
                         val r = right.num ?: 1.0
                         left = KVal.ofNum(if (abs(r) < 1e-9) 0.0 else (left.num ?: 0.0) / r)
                     }
                     eat("%") -> {
-                        val right = parseUnary()
+                        val right = parsePow()
                         val r = right.num ?: 1.0
                         left = KVal.ofNum(if (abs(r) < 1e-9) 0.0 else (left.num ?: 0.0) % r)
                     }
@@ -552,6 +585,7 @@ object KustomFormulaEngine {
             "if" -> evalIf(args)
             "tc" -> evalTc(args)
             "mu" -> evalMu(args)
+            "min", "max", "abs", "round", "floor", "ceil", "sqrt", "clamp", "pow", "sin", "cos" -> evalBareMath(name, args)
             else -> KVal.ofText("")
         }
 
@@ -811,6 +845,27 @@ object KustomFormulaEngine {
                 }
                 else -> KVal.ofText(txt)
             }
+        }
+
+        /** Funções numéricas soltas das tags {=conta} (sin/cos em radianos, como sempre foram nelas). */
+        private fun evalBareMath(name: String, args: List<KVal>): KVal {
+            val a = args.mapNotNull { it.num }
+            if (a.isEmpty()) return KVal.ofNum(Double.NaN)
+            return KVal.ofNum(
+                when (name) {
+                    "min" -> a.min()
+                    "max" -> a.max()
+                    "abs" -> abs(a[0])
+                    "round" -> a[0].roundToLong().toDouble()
+                    "floor" -> floor(a[0])
+                    "ceil" -> ceil(a[0])
+                    "sqrt" -> sqrt(a[0])
+                    "pow" -> a[0].pow(a.getOrElse(1) { 1.0 })
+                    "sin" -> sin(a[0])
+                    "cos" -> cos(a[0])
+                    else -> min(max(a[0], a.getOrElse(1) { a[0] }), a.getOrElse(2) { a[0] })
+                }
+            )
         }
 
         private fun evalMu(args: List<KVal>): KVal {

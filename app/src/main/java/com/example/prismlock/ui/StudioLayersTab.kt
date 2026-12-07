@@ -170,6 +170,38 @@ import com.example.prismlock.model.parentOf
 import com.example.prismlock.model.removeNode
 import com.example.prismlock.model.setAboveSubject
 import com.example.prismlock.wallpaper.WallpaperCarousel
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.Circle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CropSquare
+import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.HorizontalRule
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LayersClear
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SignalCellularAlt
+import androidx.compose.material.icons.rounded.ViewColumn
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import com.example.prismlock.model.DropMode
+import com.example.prismlock.model.duplicateAll
+import com.example.prismlock.model.groupIntoStack
+import com.example.prismlock.model.insertSmart
+import com.example.prismlock.model.isRoot
+import com.example.prismlock.model.liftOutOfStack
+import com.example.prismlock.model.mapAll
+import com.example.prismlock.model.panelRows
+import com.example.prismlock.model.relocate
+import com.example.prismlock.model.removeAll
+import com.example.prismlock.model.topLevelOf
+import com.example.prismlock.model.ungroupStack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -196,9 +228,66 @@ internal fun layerSubtitle(node: LayerNode, env: Env, globals: Map<String, Strin
         LayerType.ICON -> "Ícone ${iconLabel(node.icon)}"
         LayerType.SVG -> "Vetor SVG"
         LayerType.IMAGE -> "Imagem / Ativo Dinâmico"
-        LayerType.DEPTH -> "Recorte 3D · camadas abaixo ficam à frente"
+        LayerType.DEPTH -> "Recorte 3D · itens acima dele na lista ficam à frente"
     }
     return if (node.touch.isActive) "$base  · ⚡ ${TouchActionExecutor.describe(node.touch)}" else base
+}
+
+private class QuickAdd(
+    val label: String,
+    val icon: ImageVector,
+    val rotate: Float = 0f,
+    val make: (() -> LayerNode)?
+)
+
+private val quickAdds: List<QuickAdd> = listOf(
+    QuickAdd("Relógio", MIcons.Rounded.Schedule) { LayerNode(name = "Relógio", text = "{HH}:{mm}", size = 120f) },
+    QuickAdd("Texto", MIcons.Rounded.TextFields) { LayerNode(name = "Texto", text = "Seu texto", size = 56f) },
+    QuickAdd("Pilha V", MIcons.Rounded.ViewAgenda) { LayerNode(name = "Pilha V", type = LayerType.STACK, dir = Dir.VERTICAL, spacing = 10f) },
+    QuickAdd("Pilha H", MIcons.Rounded.ViewColumn) { LayerNode(name = "Pilha H", type = LayerType.STACK, dir = Dir.HORIZONTAL, spacing = 12f) },
+    QuickAdd("Retângulo", MIcons.Rounded.CropSquare) { LayerNode(name = "Retângulo", type = LayerType.SHAPE, shape = ShapeKind.RECT, w = 300f, h = 120f, corner = 32f) },
+    QuickAdd("Círculo", MIcons.Rounded.RadioButtonUnchecked) { LayerNode(name = "Círculo", type = LayerType.SHAPE, shape = ShapeKind.CIRCLE, w = 120f, h = 120f) },
+    QuickAdd("Divisor", MIcons.Rounded.HorizontalRule, rotate = 90f) {
+        LayerNode(name = "Divisor", type = LayerType.SHAPE, shape = ShapeKind.LINE, w = 4f, h = 140f, corner = 2f, color = 0xB3FFFFFF.toInt())
+    },
+    QuickAdd("Status", MIcons.Rounded.Circle) {
+        LayerNode(
+            name = "Status bloqueio",
+            type = LayerType.SHAPE,
+            shape = ShapeKind.CIRCLE,
+            w = 28f,
+            h = 28f,
+            fxColor = "\$if(si(locked), \"#FFFF6B6B\", \"#FF4ADE80\")\$"
+        )
+    },
+    QuickAdd("Sinal", MIcons.Rounded.SignalCellularAlt) {
+        LayerNode(
+            name = "Sinal Wi-Fi",
+            type = LayerType.SHAPE,
+            shape = ShapeKind.SIGNAL,
+            w = 96f,
+            h = 72f,
+            corner = 4f,
+            segments = 5,
+            value = "\$si(wifi)\$",
+            trackColor = 0x40FFFFFF
+        )
+    },
+    QuickAdd("Progresso", MIcons.Rounded.BatteryStd) { LayerNode(name = "Barra", type = LayerType.SHAPE, shape = ShapeKind.BAR, w = 320f, h = 18f, corner = 9f, value = "bat") },
+    QuickAdd("Ícone", MIcons.Rounded.WbSunny) { LayerNode(name = "Ícone", type = LayerType.ICON, icon = "weather", w = 72f, h = 72f) },
+    QuickAdd("Imagem", MIcons.Rounded.Image) { LayerNode(name = "Imagem Dinâmica", type = LayerType.IMAGE, w = 220f, h = 220f, corner = 36f) },
+    QuickAdd("SVG", MIcons.Rounded.Code, make = null)
+)
+
+/** Onde o próximo item vai entrar, em palavras, para a pessoa não ter surpresa. */
+private fun insertionHint(project: Project, selectedId: String?): String {
+    val sel = project.layers.find(selectedId) ?: return "Novos itens entram na frente de tudo"
+    return when {
+        sel.type == LayerType.STACK -> "Novos itens entram na pilha «${sel.name}»"
+        sel.type == LayerType.DEPTH -> "Novos itens entram na frente de tudo"
+        project.layers.parentOf(sel.id) != null -> "Novos itens entram na pilha, depois de «${sel.name}»"
+        else -> "Novos itens entram logo à frente de «${sel.name}»"
+    }
 }
 
 @Composable
@@ -206,233 +295,431 @@ internal fun LayersTab(
     project: Project,
     env: Env,
     selectedId: String?,
+    multiIds: Set<String>,
     onSelect: (String?) -> Unit,
+    onToggleMulti: (String) -> Unit,
+    onClearMulti: () -> Unit,
     onCommit: (Project) -> Unit,
-    showAdd: Boolean,
-    onToggleAdd: () -> Unit,
+    onAdded: (String) -> Unit,
     onOpenPresets: () -> Unit,
-    onImportSvg: () -> Unit
+    onImportSvg: () -> Unit,
+    probe: CanvasProbe,
+    multiMode: Boolean = false
 ) {
-    val flat = remember(project.layers) { project.layers.flatten() }
+    val ctx = LocalContext.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val scope = rememberCoroutineScope()
+    var collapsed by remember(project.id) { mutableStateOf(setOf<String>()) }
+    val rows = remember(project.layers, collapsed) { project.layers.panelRows(collapsed) }
     val globalsMap = remember(project.globals) { project.globalsMap() }
+    val multiActive = multiMode || multiIds.size > 1
+    val listState = rememberLazyListState()
+    var draggingId by remember(project.id) { mutableStateOf<String?>(null) }
+    var dragOffset by remember(project.id) { mutableFloatStateOf(0f) }
+    // Alvo do soltar: id da linha e posição visual (-1 acima, 0 dentro da pilha, 1 abaixo).
+    var dropId by remember(project.id) { mutableStateOf<String?>(null) }
+    var dropPos by remember(project.id) { mutableIntStateOf(0) }
+    val edgePx = with(density) { 56.dp.toPx() }
+
+    fun add(node: LayerNode) {
+        if (node.type == LayerType.DEPTH) {
+            val existing = project.layers.firstOrNull { it.type == LayerType.DEPTH }
+            if (existing != null) { onSelect(existing.id); return }
+            onCommit(project.copy(layers = project.layers + node))
+            onSelect(node.id)
+            return
+        }
+        val sel = project.layers.find(selectedId)
+        val placed = if (sel != null && sel.type != LayerType.STACK && project.layers.isRoot(sel.id)) {
+            val box = probe.normBoxes()[sel.id]
+            if (box != null) node.copy(anchor = Anchor.TOP_CENTER, x = box.cx.coerceIn(0.05f, 0.95f), y = (box.bottom + 0.015f).coerceIn(0.02f, 0.92f)) else node
+        } else if (sel == null) {
+            node.copy(anchor = Anchor.CENTER, x = 0.5f, y = 0.5f)
+        } else node
+        onCommit(project.copy(layers = project.layers.insertSmart(selectedId, placed)))
+        onSelect(placed.id)
+        if (placed.type != LayerType.STACK) onAdded(placed.id)
+    }
+
+    fun commitLayers(next: List<LayerNode>) = onCommit(project.copy(layers = next))
+
+    fun finishDrop() {
+        val src = draggingId
+        val target = dropId
+        if (src != null && target != null) {
+            val targetRow = rows.firstOrNull { it.node.id == target }
+            if (targetRow != null) {
+                val mode = when {
+                    dropPos == 0 -> DropMode.INSIDE
+                    targetRow.depth == 0 -> if (dropPos < 0) DropMode.AFTER else DropMode.BEFORE
+                    else -> if (dropPos < 0) DropMode.BEFORE else DropMode.AFTER
+                }
+                val next = project.layers.relocate(src, target, mode)
+                if (next !== project.layers) {
+                    commitLayers(next)
+                    if (mode == DropMode.INSIDE) collapsed = collapsed - target
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                } else {
+                    Toast.makeText(ctx, "Esse item não pode ir para lá", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        draggingId = null
+        dragOffset = 0f
+        dropId = null
+    }
+
+    fun updateDropTarget(id: String) {
+        val info = listState.layoutInfo
+        val me = info.visibleItemsInfo.firstOrNull { it.key == id } ?: return
+        val center = me.offset + me.size / 2f + dragOffset
+        val over = info.visibleItemsInfo.firstOrNull { it.key != id && center >= it.offset && center < it.offset + it.size }
+        if (over == null) { dropId = null; return }
+        val overRow = rows.firstOrNull { it.node.id == over.key } ?: return
+        val frac = (center - over.offset) / over.size.toFloat()
+        val pos = when {
+            overRow.node.type == LayerType.STACK && frac in 0.28f..0.72f -> 0
+            frac < 0.5f -> -1
+            else -> 1
+        }
+        if (dropId != overRow.node.id || dropPos != pos) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        dropId = overRow.node.id
+        dropPos = pos
+        val viewportEnd = info.viewportEndOffset
+        val autoScroll = when {
+            center < info.viewportStartOffset + edgePx -> -18f
+            center > viewportEnd - edgePx -> 18f
+            else -> 0f
+        }
+        if (autoScroll != 0f) scope.launch { dragOffset += listState.scrollBy(autoScroll) }
+    }
+
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
+        LazyRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Button(
-                onClick = onToggleAdd,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PrismColors.PureWhite,
-                    contentColor = PrismColors.PureBlack
-                ),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Icon(MIcons.Rounded.Add, null, Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Adicionar Item", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            items(quickAdds, key = { it.label }) { qa ->
+                QuickAddTile(qa.label, qa.icon, qa.rotate) {
+                    val make = qa.make
+                    if (make == null) onImportSvg() else add(make())
+                }
             }
-            OutlinedButton(
-                onClick = onOpenPresets,
-                shape = RoundedCornerShape(14.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, PrismColors.GlassBorder),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Icon(MIcons.Rounded.AutoAwesomeMotion, null, tint = PrismColors.PureWhite, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(5.dp))
-                Text("Modelos Prontos", color = PrismColors.PureWhite, fontSize = 12.sp)
+            if (!project.isWidget && project.layers.none { it.type == LayerType.DEPTH }) {
+                item(key = "depth") {
+                    QuickAddTile("3D", MIcons.Rounded.Layers, 0f) { add(LayerNode(name = "Sujeito 3D", type = LayerType.DEPTH)) }
+                }
             }
+            item(key = "presets") { QuickAddTile("Modelos", MIcons.Rounded.AutoAwesomeMotion, 0f, onOpenPresets) }
         }
 
         AnimatedVisibility(
-            visible = showAdd,
-            enter = fadeIn(PrismMotion.fastTween()) + scaleIn(PrismMotion.fastTween(), initialScale = PrismMotion.Scale.ENTER),
-            exit = fadeOut(PrismMotion.fastTween()) + scaleOut(PrismMotion.fastTween(), targetScale = PrismMotion.Scale.ENTER)
+            visible = multiActive,
+            enter = fadeIn(PrismMotion.fastTween()) + slideInVertically(PrismMotion.fastTween()) { -it / 2 },
+            exit = fadeOut(PrismMotion.fastTween()) + slideOutVertically(PrismMotion.fastTween()) { -it / 2 }
         ) {
+            val picked = if (multiIds.isEmpty()) setOfNotNull(selectedId) else multiIds
+            val sel = remember(picked, project.layers) { project.layers.topLevelOf(picked) }
+            val allHidden = sel.isNotEmpty() && sel.all { project.layers.find(it)?.hidden == true }
+            val allLocked = sel.isNotEmpty() && sel.all { project.layers.find(it)?.locked == true }
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0x26FF4FD8))
+                    .border(1.dp, Color(0x66FF4FD8), RoundedCornerShape(14.dp))
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                val hasDepthLayer = project.layers.any { it.type == LayerType.DEPTH }
-                fun add(node: LayerNode) {
-                    if (node.type == LayerType.DEPTH) {
-                        val existing = project.layers.firstOrNull { it.type == LayerType.DEPTH }
-                        if (existing != null) {
-                            onSelect(existing.id)
-                            onToggleAdd()
-                            return
-                        }
-                        onCommit(project.copy(layers = project.layers + node))
-                        onSelect(node.id)
-                        onToggleAdd()
-                        return
+                Text(if (picked.isEmpty()) "Toque nos itens" else "${picked.size} selecionado${if (picked.size > 1) "s" else ""}", color = PrismColors.PureWhite, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.width(4.dp))
+                BulkAction("Agrupar", MIcons.Rounded.ViewAgenda) {
+                    val norm = probe.normBoxes()
+                    val unit = 1080f to 1080f * probe.baseH / probe.baseW.coerceAtLeast(1)
+                    val res = project.layers.groupIntoStack(sel, norm, unit)
+                    if (res == null) {
+                        Toast.makeText(ctx, "Para agrupar, escolha itens do mesmo nível", Toast.LENGTH_SHORT).show()
+                    } else {
+                        commitLayers(res.first)
+                        onClearMulti()
+                        onSelect(res.second)
                     }
-                    val parent = selectedId?.let { project.layers.find(it) }?.takeIf { it.type == LayerType.STACK }
-                    val updated = if (parent != null) {
-                        project.layers.mapNode(parent.id) { it.copy(children = it.children + node) }
-                    } else project.layers + node
-                    onCommit(project.copy(layers = updated))
-                    onSelect(node.id)
-                    onToggleAdd()
                 }
-                val chipColors = AssistChipDefaults.assistChipColors(
-                    containerColor = Color(0x16FFFFFF),
-                    labelColor = PrismColors.PureWhite
-                )
-                AssistChip(onClick = { add(LayerNode(name = "Texto", text = "{HH}:{mm}", size = 120f)) }, label = { Text("Texto/Código", fontSize = 11.sp) }, colors = chipColors)
-                AssistChip(onClick = { add(LayerNode(name = "Pilha V", type = LayerType.STACK, dir = Dir.VERTICAL, spacing = 10f)) }, label = { Text("Pilha Vertical", fontSize = 11.sp) }, colors = chipColors)
-                AssistChip(onClick = { add(LayerNode(name = "Pilha H", type = LayerType.STACK, dir = Dir.HORIZONTAL, spacing = 12f)) }, label = { Text("Pilha Horizontal", fontSize = 11.sp) }, colors = chipColors)
-                AssistChip(onClick = { add(LayerNode(name = "Retângulo", type = LayerType.SHAPE, shape = ShapeKind.RECT, w = 300f, h = 120f, corner = 32f)) }, label = { Text("Retângulo", fontSize = 11.sp) }, colors = chipColors)
-                AssistChip(onClick = { add(LayerNode(name = "Círculo", type = LayerType.SHAPE, shape = ShapeKind.CIRCLE, w = 120f, h = 120f)) }, label = { Text("Círculo", fontSize = 11.sp) }, colors = chipColors)
-                AssistChip(onClick = { add(LayerNode(name = "Divisor", type = LayerType.SHAPE, shape = ShapeKind.LINE, w = 4f, h = 140f, corner = 2f, color = 0xB3FFFFFF.toInt())) }, label = { Text("Linha divisória", fontSize = 11.sp) }, colors = chipColors)
-                AssistChip(
-                    onClick = {
-                        add(
-                            LayerNode(
-                                name = "Status bloqueio",
-                                type = LayerType.SHAPE,
-                                shape = ShapeKind.CIRCLE,
-                                w = 28f,
-                                h = 28f,
-                                fxColor = "\$if(si(locked), \"#FFFF6B6B\", \"#FF4ADE80\")\$"
-                            )
-                        )
-                    },
-                    label = { Text("Ponto de status", fontSize = 11.sp) },
-                    colors = chipColors
-                )
-                AssistChip(
-                    onClick = {
-                        add(
-                            LayerNode(
-                                name = "Sinal Wi-Fi",
-                                type = LayerType.SHAPE,
-                                shape = ShapeKind.SIGNAL,
-                                w = 96f,
-                                h = 72f,
-                                corner = 4f,
-                                segments = 5,
-                                value = "\$si(wifi)\$",
-                                trackColor = 0x40FFFFFF
-                            )
-                        )
-                    },
-                    label = { Text("Sinal (barras)", fontSize = 11.sp) },
-                    colors = chipColors
-                )
-                AssistChip(onClick = { add(LayerNode(name = "Barra", type = LayerType.SHAPE, shape = ShapeKind.BAR, w = 320f, h = 18f, corner = 9f, value = "bat")) }, label = { Text("Progresso", fontSize = 11.sp) }, colors = chipColors)
-                AssistChip(onClick = { add(LayerNode(name = "Ícone", type = LayerType.ICON, icon = "weather", w = 72f, h = 72f)) }, label = { Text("Ícone", fontSize = 11.sp) }, colors = chipColors)
-                AssistChip(onClick = { add(LayerNode(name = "Imagem Dinâmica", type = LayerType.IMAGE, w = 220f, h = 220f, corner = 36f)) }, label = { Text("Imagem / Ativo", fontSize = 11.sp) }, colors = chipColors)
-                AssistChip(onClick = { onToggleAdd(); onImportSvg() }, label = { Text("SVG", fontSize = 11.sp) }, colors = chipColors)
-                if (!project.isWidget && !hasDepthLayer) {
-                    AssistChip(onClick = { add(LayerNode(name = "Sujeito 3D", type = LayerType.DEPTH)) }, label = { Text("Profundidade 3D", fontSize = 11.sp) }, colors = chipColors)
+                BulkAction(if (allHidden) "Mostrar" else "Ocultar", if (allHidden) MIcons.Rounded.Visibility else MIcons.Rounded.VisibilityOff) {
+                    commitLayers(project.layers.mapAll(sel) { it.copy(hidden = !allHidden) })
+                }
+                BulkAction(if (allLocked) "Destravar" else "Travar", if (allLocked) MIcons.Rounded.LockOpen else MIcons.Rounded.Lock) {
+                    commitLayers(project.layers.mapAll(sel) { it.copy(locked = !allLocked) })
+                }
+                BulkAction("Duplicar", MIcons.Rounded.ContentCopy) {
+                    val (next, _) = project.layers.duplicateAll(sel)
+                    commitLayers(next)
+                }
+                BulkAction("Excluir", MIcons.Rounded.DeleteOutline) {
+                    commitLayers(project.layers.removeAll(sel))
+                    onClearMulti()
+                    onSelect(null)
+                }
+                IconButton(onClick = onClearMulti, Modifier.size(30.dp)) {
+                    Icon(MIcons.Rounded.Close, "Sair da seleção", tint = PrismColors.PureWhite, modifier = Modifier.size(16.dp))
                 }
             }
         }
 
+        Text(
+            if (multiActive) "Toque para incluir ou tirar itens. Arraste ⠿ para mover entre pilhas." else insertionHint(project, selectedId),
+            color = PrismColors.MutedZinc,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
         val depthActiveInList = !project.isWidget && project.depth && project.layers.any { it.type == LayerType.DEPTH && !it.hidden }
-        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            items(flat, key = { it.first.id }) { (node, depth) ->
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            items(rows, key = { it.node.id }) { row ->
+                val node = row.node
                 val sel = node.id == selectedId
-                val isFrontOfSubject = depthActiveInList && node.type != LayerType.DEPTH && depth == 0 && project.layers.isAboveSubject(node.id)
-                Row(
+                val inMulti = if (multiIds.isEmpty()) multiMode && node.id == selectedId else node.id in multiIds
+                val dragging = draggingId == node.id
+                val isDropTarget = dropId == node.id && draggingId != null
+                val isFrontOfSubject = depthActiveInList && node.type != LayerType.DEPTH && row.depth == 0 && project.layers.isAboveSubject(node.id)
+                val highlight = sel || inMulti
+                val accent = if (inMulti && multiActive) Color(0xFFFF4FD8) else PrismColors.PureWhite
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = (depth * 14).dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (sel) Color(0x22FFFFFF) else PrismColors.CarbonBlack)
-                        .border(
-                            width = 1.dp,
-                            color = if (sel) PrismColors.PureWhite else PrismColors.GlassBorder,
-                            shape = RoundedCornerShape(14.dp)
-                        )
-                        .clickable { onSelect(node.id) }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (sel) PrismColors.PureWhite else PrismColors.TrackZinc),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = layerTypeIcon(node.type),
-                            contentDescription = null,
-                            tint = if (sel) PrismColors.PureBlack else PrismColors.PureWhite,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(9.dp))
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(
-                                node.name,
-                                color = PrismColors.PureWhite,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (isFrontOfSubject) {
-                                Text(
-                                    "À frente",
-                                    color = PrismColors.PureWhite,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0x26FFFFFF))
-                                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                                )
+                        .zIndex(if (dragging) 1f else 0f)
+                        .graphicsLayer {
+                            if (dragging) {
+                                translationY = dragOffset
+                                scaleX = 1.02f
+                                scaleY = 1.02f
+                                alpha = 0.92f
                             }
                         }
-                        Text(layerSubtitle(node, env, globalsMap), color = PrismColors.MutedZinc, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    IconButton(onClick = { onCommit(project.copy(layers = project.layers.move(node.id, -1))) }, Modifier.size(26.dp)) {
-                        Icon(MIcons.Rounded.ArrowUpward, null, tint = PrismColors.MutedZinc, modifier = Modifier.size(15.dp))
-                    }
-                    IconButton(onClick = { onCommit(project.copy(layers = project.layers.move(node.id, 1))) }, Modifier.size(26.dp)) {
-                        Icon(MIcons.Rounded.ArrowDownward, null, tint = PrismColors.MutedZinc, modifier = Modifier.size(15.dp))
-                    }
-                    IconButton(onClick = { onCommit(project.copy(layers = project.layers.mapNode(node.id) { it.copy(hidden = !it.hidden) })) }, Modifier.size(26.dp)) {
-                        Icon(
-                            if (node.hidden) MIcons.Rounded.VisibilityOff else MIcons.Rounded.Visibility,
-                            null,
-                            tint = if (node.hidden) PrismColors.TrackZinc else PrismColors.PureWhite,
-                            modifier = Modifier.size(15.dp)
+                        .padding(start = (row.depth * 14).dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            when {
+                                isDropTarget && dropPos == 0 -> Color(0x33FFFFFF)
+                                highlight -> Color(0x22FFFFFF)
+                                else -> PrismColors.CarbonBlack
+                            }
                         )
-                    }
-                    IconButton(onClick = { onCommit(project.copy(layers = project.layers.mapNode(node.id) { it.copy(locked = !it.locked) })) }, Modifier.size(26.dp)) {
-                        Icon(
-                            if (node.locked) MIcons.Rounded.Lock else MIcons.Rounded.LockOpen,
-                            null,
-                            tint = if (node.locked) PrismColors.PureWhite else PrismColors.MutedZinc,
-                            modifier = Modifier.size(15.dp)
+                        .border(
+                            width = 1.dp,
+                            color = if (highlight || (isDropTarget && dropPos == 0)) accent else PrismColors.GlassBorder,
+                            shape = RoundedCornerShape(14.dp)
                         )
-                    }
-                    if (node.type != LayerType.DEPTH) {
-                        IconButton(onClick = { onCommit(project.copy(layers = project.layers.insertAfter(node.id, node.copyDeep()))) }, Modifier.size(26.dp)) {
-                            Icon(MIcons.Rounded.ContentCopy, null, tint = PrismColors.MutedZinc, modifier = Modifier.size(14.dp))
+                        .drawWithContent {
+                            drawContent()
+                            if (isDropTarget && dropPos != 0) {
+                                val y = if (dropPos < 0) 1.5f else size.height - 1.5f
+                                drawLine(Color(0xFFFF4FD8), androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), strokeWidth = 3f)
+                            }
+                        }
+                        .combinedClickable(
+                            onClick = { if (multiActive) onToggleMulti(node.id) else onSelect(node.id) },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onToggleMulti(node.id)
+                            }
+                        )
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 2.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            Modifier
+                                .size(width = 22.dp, height = 32.dp)
+                                .pointerInput(node.id) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            draggingId = node.id
+                                            dragOffset = 0f
+                                            dropId = null
+                                        },
+                                        onDragEnd = { finishDrop() },
+                                        onDragCancel = { draggingId = null; dragOffset = 0f; dropId = null }
+                                    ) { change, amount ->
+                                        change.consume()
+                                        dragOffset += amount.y
+                                        updateDropTarget(node.id)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(MIcons.Rounded.DragIndicator, "Arrastar", tint = PrismColors.MutedZinc, modifier = Modifier.size(16.dp))
+                        }
+                        if (node.type == LayerType.STACK && node.children.isNotEmpty()) {
+                            val rot by animateFloatAsState(if (row.collapsed) -90f else 0f, PrismMotion.fastTween(), label = "stackChevron")
+                            Icon(
+                                MIcons.Rounded.KeyboardArrowDown,
+                                if (row.collapsed) "Expandir pilha" else "Recolher pilha",
+                                tint = PrismColors.PureWhite,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer { rotationZ = rot }
+                                    .clip(CircleShape)
+                                    .clickable { collapsed = if (row.collapsed) collapsed - node.id else collapsed + node.id }
+                            )
+                        } else {
+                            Spacer(Modifier.width(22.dp))
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (highlight) accent else PrismColors.TrackZinc),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (inMulti && multiActive) MIcons.Rounded.CheckCircle else layerTypeIcon(node.type),
+                                contentDescription = null,
+                                tint = if (highlight) PrismColors.PureBlack else PrismColors.PureWhite,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(9.dp))
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(
+                                    node.name,
+                                    color = if (node.hidden) PrismColors.MutedZinc else PrismColors.PureWhite,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                row.z?.let { z -> LayerBadge("Z $z") }
+                                if (isFrontOfSubject) LayerBadge("À frente do 3D")
+                            }
+                            Text(layerSubtitle(node, env, globalsMap), color = PrismColors.MutedZinc, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = { commitLayers(project.layers.mapNode(node.id) { it.copy(hidden = !it.hidden) }) }, Modifier.size(30.dp)) {
+                            Icon(
+                                if (node.hidden) MIcons.Rounded.VisibilityOff else MIcons.Rounded.Visibility,
+                                if (node.hidden) "Mostrar" else "Ocultar",
+                                tint = if (node.hidden) PrismColors.TrackZinc else PrismColors.PureWhite,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IconButton(onClick = { commitLayers(project.layers.mapNode(node.id) { it.copy(locked = !it.locked) }) }, Modifier.size(30.dp)) {
+                            Icon(
+                                if (node.locked) MIcons.Rounded.Lock else MIcons.Rounded.LockOpen,
+                                if (node.locked) "Destravar" else "Travar",
+                                tint = if (node.locked) PrismColors.PureWhite else PrismColors.MutedZinc,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
-                    IconButton(onClick = {
-                        val remaining = project.layers.removeNode(node.id)
-                        onCommit(project.copy(layers = remaining))
-                        if (selectedId != null && remaining.find(selectedId) == null) onSelect(null)
-                    }, Modifier.size(26.dp)) {
-                        Icon(MIcons.Rounded.DeleteOutline, null, tint = PrismColors.MutedZinc, modifier = Modifier.size(16.dp))
+                    AnimatedVisibility(
+                        visible = sel && !multiActive && !dragging,
+                        enter = fadeIn(PrismMotion.fastTween()) + androidx.compose.animation.expandVertically(PrismMotion.fastTween()),
+                        exit = fadeOut(PrismMotion.fastTween()) + androidx.compose.animation.shrinkVertically(PrismMotion.fastTween())
+                    ) {
+                        val isRoot = row.depth == 0
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(start = 54.dp, end = 6.dp, bottom = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            // Na raiz a lista mostra a frente no topo: "subir" = ir para frente (mais tarde na lista).
+                            BulkAction(if (isRoot) "Frente" else "Subir", MIcons.Rounded.ArrowUpward) {
+                                commitLayers(project.layers.move(node.id, if (isRoot) 1 else -1))
+                            }
+                            BulkAction(if (isRoot) "Trás" else "Descer", MIcons.Rounded.ArrowDownward) {
+                                commitLayers(project.layers.move(node.id, if (isRoot) -1 else 1))
+                            }
+                            if (node.type != LayerType.DEPTH) {
+                                BulkAction("Duplicar", MIcons.Rounded.ContentCopy) {
+                                    val (next, copies) = project.layers.duplicateAll(setOf(node.id))
+                                    commitLayers(next)
+                                    copies.firstOrNull()?.let(onSelect)
+                                }
+                            }
+                            if (!isRoot) {
+                                BulkAction("Tirar da pilha", MIcons.Rounded.LayersClear) {
+                                    val box = probe.normBoxes()[node.id]
+                                    val lifted = project.layers.liftOutOfStack(node.id).mapNode(node.id) {
+                                        if (box != null) it.copy(anchor = Anchor.CENTER, x = box.cx, y = box.cy) else it
+                                    }
+                                    commitLayers(lifted)
+                                }
+                            }
+                            if (node.type == LayerType.STACK && node.children.isNotEmpty()) {
+                                BulkAction("Desagrupar", MIcons.Rounded.LayersClear) {
+                                    commitLayers(project.layers.ungroupStack(node.id, probe.normBoxes()))
+                                    onSelect(node.children.first().id)
+                                }
+                            }
+                            BulkAction("Excluir", MIcons.Rounded.DeleteOutline) {
+                                val remaining = project.layers.removeNode(node.id)
+                                commitLayers(remaining)
+                                onSelect(null)
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun QuickAddTile(label: String, icon: ImageVector, rotate: Float, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(58.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0x16FFFFFF))
+            .border(1.dp, PrismColors.GlassBorder, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(icon, null, tint = PrismColors.PureWhite, modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = rotate })
+        Spacer(Modifier.height(3.dp))
+        Text(label, color = PrismColors.PureWhite, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun BulkAction(label: String, icon: ImageVector, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = PrismColors.PureWhite, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(3.dp))
+        Text(label, color = PrismColors.PureWhite, fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun LayerBadge(text: String) {
+    Text(
+        text,
+        color = PrismColors.PureWhite,
+        fontSize = 9.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0x26FFFFFF))
+            .padding(horizontal = 5.dp, vertical = 1.dp)
+    )
 }
 
 @Composable

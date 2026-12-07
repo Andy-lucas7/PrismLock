@@ -199,7 +199,8 @@ internal fun GlobalsTab(
     onUpdateLayer: (String, (LayerNode) -> LayerNode) -> Unit,
     onStageProject: (Project) -> Unit,
     onCommitProject: (Project) -> Unit,
-    onSaveFinished: () -> Unit
+    onSaveFinished: () -> Unit,
+    header: @Composable () -> Unit = {}
 ) {
     var createPresetType by remember { mutableStateOf<GlobalType?>(null) }
     var editingTextGlobal by remember { mutableStateOf<GlobalVar?>(null) }
@@ -215,6 +216,7 @@ internal fun GlobalsTab(
     )
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        header()
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -292,6 +294,22 @@ internal fun GlobalsTab(
                                 )
                             }
                             Text(gvExpr, color = PrismColors.MutedZinc, fontSize = 10.sp)
+                            Text(
+                                if (g.exposed) "No Hub ✓" else "Mostrar no Hub",
+                                color = if (g.exposed) PrismColors.PureWhite else PrismColors.MutedZinc,
+                                fontSize = 10.sp,
+                                fontWeight = if (g.exposed) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier
+                                    .padding(top = 3.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .border(1.dp, if (g.exposed) PrismColors.PureWhite else PrismColors.GlassBorder, RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        onCommitProject(project.copy(globals = project.globals.map {
+                                            if (it.name.equals(g.name, ignoreCase = true)) it.copy(exposed = !it.exposed) else it
+                                        }))
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
                         }
 
                         when (g.type) {

@@ -305,6 +305,7 @@ fun FxExpressionDialog(
     }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    var showDictionary by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         delay(60L)
@@ -424,6 +425,15 @@ fun FxExpressionDialog(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(PrismColors.PureWhite)
+                            .clickable { showDictionary = true }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text("📖 Dicionário", color = PrismColors.PureBlack, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
                     quickShortcuts.forEach { (label, code) ->
                         Box(
                             modifier = Modifier
@@ -505,6 +515,17 @@ fun FxExpressionDialog(
                 }
             }
         }
+    }
+    if (showDictionary) {
+        FxDictionaryDialog(
+            env = env,
+            globals = globals,
+            onInsert = { snippet ->
+                insertSnippet(snippet)
+                showDictionary = false
+            },
+            onDismiss = { showDictionary = false }
+        )
     }
 }
 

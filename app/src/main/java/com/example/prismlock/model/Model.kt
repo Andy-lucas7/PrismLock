@@ -14,6 +14,8 @@ import kotlin.math.roundToInt
 @Serializable enum class Dir { VERTICAL, HORIZONTAL }
 @Serializable enum class Align { START, CENTER, END }
 @Serializable enum class MotionAxes { BOTH, HORIZONTAL, VERTICAL }
+/** Como a tela de bloqueio sai ao desbloquear. */
+@Serializable enum class UnlockStyle { FADE, DOOR_LEFT, DOOR_RIGHT, DOORS_SPLIT, SLIDE_UP, ZOOM }
 @Serializable enum class LayerMotion { FOLLOW_PLANE, STILL, CUSTOM }
 
 @Serializable
@@ -84,7 +86,9 @@ data class GlobalVar(
     val name: String,
     val type: GlobalType = GlobalType.SWITCH,
     val value: String = "0",
-    val options: List<String> = emptyList()
+    val options: List<String> = emptyList(),
+    /** Aparece em "Ajustes rápidos" no cartão do Hub, para mudar sem abrir o editor. */
+    val exposed: Boolean = false
 )
 
 @Serializable
@@ -112,6 +116,9 @@ data class LayerNode(
     val anchor: Anchor = Anchor.TOP_LEFT,
     val rotation: Float = 0f,
     val scale: Float = 1f,
+    /** Espelhamento horizontal/vertical em torno do centro do item. */
+    val flipX: Boolean = false,
+    val flipY: Boolean = false,
     val opacity: Float = 1f,
     val blend: Blend = Blend.NORMAL,
     val cond: Cond = Cond.ALWAYS,
@@ -156,7 +163,6 @@ data class LayerNode(
     val imageUri: String = "",
     val dir: Dir = Dir.VERTICAL,
     val spacing: Float = 12f,
-    val parentId: String? = null,
     val children: List<LayerNode> = emptyList(),
     val touch: TouchAction = TouchAction(),
     val visibilityExpr: String = "",
@@ -182,6 +188,19 @@ data class LayerNode(
             fxAsset.isNotEmpty()
 }
 
+/**
+ * Trecho do vídeo que toca na tela de bloqueio. [endMs] = 0 significa até o fim do arquivo.
+ * Com [loop] falso o vídeo toca uma vez a cada vez que a tela liga e congela no último quadro do trecho.
+ */
+@Serializable
+data class VideoTrim(
+    val startMs: Long = 0L,
+    val endMs: Long = 0L,
+    val loop: Boolean = true
+) {
+    val isDefault: Boolean get() = startMs <= 0L && endMs <= 0L && loop
+}
+
 const val WIDGET_ASPECT_MIN = 0.6f
 const val WIDGET_ASPECT_MAX = 4.5f
 
@@ -199,6 +218,8 @@ data class Project(
     val depthGuard: Boolean = true,
     val defaultDepthForNewImages: Boolean = true,
     val depthOverrides: Map<String, Boolean> = emptyMap(),
+    /** Corte de cada vídeo do fundo, pela mesma chave de mídia de depthOverrides. */
+    val videoTrims: Map<String, VideoTrim> = emptyMap(),
     val depthBgBlur: Float = 0f,
     val depthBgDesaturate: Float = 0f,
     val depthInvertColorPop: Boolean = false,
@@ -212,7 +233,10 @@ data class Project(
     val isWidget: Boolean = false,
     val widgetAspect: Float = 2.0f,
     val customAssets: Map<String, String> = emptyMap(),
-    val motion: MotionScene = MotionScene()
+    val motion: MotionScene = MotionScene(),
+    val unlockStyle: UnlockStyle = UnlockStyle.FADE,
+    /** Id do projeto de origem de um pacote importado; reimportar o mesmo pacote encontra a cópia já existente. */
+    val sourceId: String? = null
 ) {
     fun isDepthEnabledFor(imageKey: String): Boolean =
         depthOverrides[imageKey] ?: defaultDepthForNewImages
@@ -287,14 +311,11 @@ data class Project(
     }
 }
 
-fun LayerNode.copyDeep(newParentId: String? = null): LayerNode {
-    val newId = UUID.randomUUID().toString()
-    return copy(
-        id = newId,
-        parentId = newParentId,
-        children = children.map { it.copyDeep(newParentId = newId) }
-    )
-}
+/** Cópia com ids novos em toda a subárvore. O pai de cada nó vem da própria árvore (`children`). */
+fun LayerNode.copyDeep(): LayerNode = copy(
+    id = UUID.randomUUID().toString(),
+    children = children.map { it.copyDeep() }
+)
 
 fun List<LayerNode>.collectNestedChildIds(out: MutableSet<String> = HashSet()): Set<String> {
     for (n in this) {
