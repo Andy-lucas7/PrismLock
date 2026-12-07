@@ -114,6 +114,9 @@ data class LayerNode(
     val anchor: Anchor = Anchor.TOP_LEFT,
     val rotation: Float = 0f,
     val scale: Float = 1f,
+    /** Espelhamento horizontal/vertical em torno do centro do item. */
+    val flipX: Boolean = false,
+    val flipY: Boolean = false,
     val opacity: Float = 1f,
     val blend: Blend = Blend.NORMAL,
     val cond: Cond = Cond.ALWAYS,

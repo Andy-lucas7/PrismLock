@@ -825,7 +825,7 @@ class LiquidGlassRenderer {
             alpha = effNode.opacity * condAlpha * wakeProgress.coerceIn(0f, 1f),
             wakeDy = wakeOffset,
             wakeScale = wakeScale,
-            restPoseKey = "${effNode.x},${effNode.y},${effNode.anchor},${effNode.align},${effNode.scale},${effNode.rotation},${box.dxPx},${box.dyPx}",
+            restPoseKey = "${effNode.x},${effNode.y},${effNode.anchor},${effNode.align},${effNode.scale},${effNode.rotation},${effNode.flipX},${effNode.flipY},${box.dxPx},${box.dyPx}",
             hits = hits
         )
         return MeasuredBounds(box.w, box.h)
@@ -980,6 +980,7 @@ class LiquidGlassRenderer {
                 localMat.preTranslate(cx, cy)
                 if (node.rotation != 0f) localMat.preRotate(node.rotation)
                 if (node.scale != 1f) localMat.preScale(node.scale, node.scale)
+                if (node.flipX || node.flipY) localMat.preScale(if (node.flipX) -1f else 1f, if (node.flipY) -1f else 1f)
                 localMat.preTranslate(-m.w * 0.5f, -m.h * 0.5f)
 
                 if (node.type == LayerType.STACK) {
@@ -995,7 +996,7 @@ class LiquidGlassRenderer {
                         prepareNode(
                             m = cm,
                             parentMat = childBase,
-                            restPoseKey = "$restPoseKey|${node.dir},${node.align},$gap,$idx,$kx,$ky,${child.scale},${child.rotation},${cm.dxPx},${cm.dyPx}"
+                            restPoseKey = "$restPoseKey|${node.dir},${node.align},$gap,$idx,$kx,$ky,${child.scale},${child.rotation},${child.flipX},${child.flipY},${cm.dxPx},${cm.dyPx}"
                         )
                         cur += (if (node.dir == Dir.VERTICAL) cm.h else cm.w) + gap
                     }
@@ -1027,7 +1028,7 @@ class LiquidGlassRenderer {
                 prepareNode(
                     m = box,
                     parentMat = Matrix(),
-                    restPoseKey = "${eff.x},${eff.y},${eff.anchor},${eff.align},${eff.scale},${eff.rotation},${box.dxPx},${box.dyPx}"
+                    restPoseKey = "${eff.x},${eff.y},${eff.anchor},${eff.align},${eff.scale},${eff.rotation},${eff.flipX},${eff.flipY},${box.dxPx},${box.dyPx}"
                 )
             }
         } finally {
@@ -2075,6 +2076,7 @@ class LiquidGlassRenderer {
         canvas.translate(cx, cy)
         if (node.rotation != 0f) canvas.rotate(node.rotation)
         if (sc != 1f) canvas.scale(sc, sc)
+        if (node.flipX || node.flipY) canvas.scale(if (node.flipX) -1f else 1f, if (node.flipY) -1f else 1f)
         canvas.translate(-m.w / 2f, -m.h / 2f)
 
         @Suppress("DEPRECATION")
@@ -2112,7 +2114,7 @@ class LiquidGlassRenderer {
                     alpha = alpha * child.opacity,
                     wakeDy = 0f,
                     wakeScale = 1f,
-                    restPoseKey = "$restPoseKey|${node.dir},${node.align},$gap,$idx,$kx,$ky,${child.scale},${child.rotation},${cm.dxPx},${cm.dyPx}",
+                    restPoseKey = "$restPoseKey|${node.dir},${node.align},$gap,$idx,$kx,$ky,${child.scale},${child.rotation},${child.flipX},${child.flipY},${cm.dxPx},${cm.dyPx}",
                     hits = hits,
                     originX = kx,
                     originY = ky

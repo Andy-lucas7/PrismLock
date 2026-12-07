@@ -116,6 +116,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -171,6 +172,13 @@ import com.example.prismlock.model.TouchAction
 import com.example.prismlock.model.TouchActionType
 import com.example.prismlock.model.copyDeep
 import com.example.prismlock.model.find
+import com.example.prismlock.model.aligned
+import com.example.prismlock.model.distributed
+import com.example.prismlock.model.flipped
+import com.example.prismlock.model.mapAll
+import com.example.prismlock.model.matchedSize
+import com.example.prismlock.model.mixedProperties
+import com.example.prismlock.model.withStyleOf
 import com.example.prismlock.model.flatten
 import com.example.prismlock.model.insertAfter
 import com.example.prismlock.model.isAboveSubject
@@ -367,6 +375,21 @@ fun StudioScreen(
         val next = if (id in base) base - id else base + id
         multiIdsRaw = if (next.size <= 1) emptySet() else next
         onSelectLayer(if (id in next) id else next.lastOrNull())
+    }
+    var styleClipboard by remember { mutableStateOf<LayerNode?>(null) }
+    val latestProject by rememberUpdatedState(project)
+    val latestMulti by rememberUpdatedState(multiIds)
+    /** Edição das abas do item: com vários selecionados, a mesma mudança vai para todos (um passo no desfazer). */
+    val updateTargets: ((LayerNode) -> LayerNode) -> Unit = { f ->
+        val targets = latestMulti
+        if (targets.size > 1) {
+            onStageProject(latestProject.copy(layers = latestProject.layers.mapAll(targets, f)))
+        } else {
+            onUpdateSelected(f)
+        }
+    }
+    fun commitLayers(next: List<LayerNode>) {
+        if (next != latestProject.layers) onCommitProject(latestProject.copy(layers = next))
     }
     var showOverflowMenu by remember(project.id) { mutableStateOf(false) }
     var showRenameDialog by remember(project.id) { mutableStateOf(false) }
@@ -917,6 +940,33 @@ fun StudioScreen(
                     } else {
                         val effectiveEnv = env.copy(locked = previewLocked)
                         val reducedTabMotion = remember(ctx) { PrismMotion.isPowerSaveOrReducedMotion(ctx) }
+                        Column(Modifier.fillMaxSize()) {
+                        val selIds = if (multiIds.size > 1) multiIds else setOfNotNull(selectedId)
+                        if (tab != StudioTab.LAYERS && selIds.isNotEmpty()) {
+                            val selNodes = remember(selIds, project.layers) { selIds.mapNotNull { project.layers.find(it) } }
+                            val mixed = remember(selNodes) { mixedProperties(selNodes) }
+                            ArrangeToolbar(
+                                count = selIds.size,
+                                mixed = mixed,
+                                hasStyleClipboard = styleClipboard != null,
+                                onAlign = { op -> commitLayers(project.layers.aligned(selIds, canvasProbe.normBoxes(), op, toScreen = false)) },
+                                onDistribute = { h -> commitLayers(project.layers.distributed(selIds, canvasProbe.normBoxes(), h)) },
+                                onMatch = { w ->
+                                    val ref = selectedId?.takeIf { it in selIds } ?: selIds.first()
+                                    commitLayers(project.layers.matchedSize(selIds, canvasProbe.normBoxes(), ref, w))
+                                },
+                                onFlip = { h -> commitLayers(project.layers.flipped(selIds, h)) },
+                                onCopyStyle = {
+                                    styleClipboard = selNodes.firstOrNull()
+                                    Toast.makeText(ctx, "Estilo copiado", Toast.LENGTH_SHORT).show()
+                                },
+                                onPasteStyle = {
+                                    val src = styleClipboard
+                                    if (src != null) commitLayers(project.layers.mapAll(selIds) { it.withStyleOf(src) })
+                                }
+                            )
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
                         AnimatedContent(
                             targetState = tab,
                             transitionSpec = {
@@ -959,7 +1009,7 @@ fun StudioScreen(
                                 env = effectiveEnv,
                                 globalsMap = globalsMap,
                                 wallPalette = wallPalette,
-                                update = onUpdateSelected,
+                                update = updateTargets,
                                 onSaveFinished = onFlushSave,
                                 onImportSvg = onImportSvg,
                                 onPickLayerImage = onPickLayerImage,
@@ -989,7 +1039,7 @@ fun StudioScreen(
                                 globalsMap = globalsMap,
                                 importedFonts = importedFonts,
                                 hasFontFolder = hasFontFolder,
-                                update = onUpdateSelected,
+                                update = updateTargets,
                                 onSaveFinished = onFlushSave,
                                 onImportFont = onImportFont,
                                 onPickFontFolder = onPickFontFolder,
@@ -1004,7 +1054,7 @@ fun StudioScreen(
                                 node = selected,
                                 wallPalette = wallPalette,
                                 onSelect = { onSelectLayer(it) },
-                                update = onUpdateSelected,
+                                update = updateTargets,
                                 onSaveFinished = onFlushSave,
                                 onBlurDragStateChange = onBlurDragStateChange
                             )
@@ -1021,9 +1071,11 @@ fun StudioScreen(
                                 onOpenGlobalsPanel = { activeContextPanel = ProjectContextPanel.DATA },
                                 onSelectLayer = onSelectLayer,
                                 onCommit = onCommitProject,
-                                update = onUpdateSelected,
+                                update = updateTargets,
                                 onSaveFinished = onFlushSave
                             )
+                        }
+                        }
                         }
                         }
                     }

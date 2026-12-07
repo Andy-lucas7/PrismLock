@@ -35,7 +35,7 @@ object FxDocs {
     const val SAMPLE_NOTE =
         "Exemplos conferidos com: terça 17/11/2026 18:45:30 · bateria 60% carregando · 24 °C em São Paulo · alarme 20:00 · globais modo = Escuro, cor = #FF7AA7FF."
 
-    val GROUPS = listOf("Sintaxe", "Tempo", "Sistema", "Mídia", "Clima e sol", "Lógica", "Texto", "Matemática", "Cor", "Variáveis", "Tags rápidas")
+    val GROUPS = listOf("Sintaxe", "Tempo", "Sistema", "Mídia", "Clima e sol", "Lógica", "Texto", "Matemática", "Cor", "Variáveis", "Tags rápidas", "Receitas")
 
     val ENTRIES: List<Entry> = listOf(
         // ───────── Sintaxe ─────────
@@ -156,7 +156,7 @@ object FxDocs {
             id = "wi",
             group = "Clima e sol",
             signature = "wi(info)",
-            summary = "Clima da cidade configurada na aba Clima.",
+            summary = "Clima da cidade definida em Dados › Local do clima.",
             options = listOf(
                 Option("temp", "temperatura em °C"),
                 Option("cond", "condição em texto"),
@@ -302,6 +302,68 @@ object FxDocs {
             examples = listOf(
                 Example("{HH}:{mm}", "18:45"),
                 Example("{bat}%", "60%")
+            )
+        ),
+        // ───────── Receitas ─────────
+        Entry(
+            id = "receita_hora",
+            group = "Receitas",
+            signature = "Relógio",
+            summary = "Hora e minutos; troque HH por h para 12 horas.",
+            examples = listOf(
+                Example("\$df(\"HH:mm\")\$", "18:45"),
+                Example("\$df(\"h:mm\")\$ \$tc(low, df(\"a\"))\$", note = "12 horas com am/pm minúsculo")
+            )
+        ),
+        Entry(
+            id = "receita_data",
+            group = "Receitas",
+            signature = "Data por extenso e abreviada",
+            summary = "Nomes de dia e mês sem o ponto do abreviado nem o \"-feira\".",
+            notes = listOf("tc(split, texto, separador, i) corta no separador e devolve o pedaço i (começa em 0)."),
+            examples = listOf(
+                Example("\$df(\"EEEE, d 'de' MMMM\")\$", note = "terça-feira, 17 de novembro"),
+                Example("\$tc(split, df(\"MMM\"), \".\", 0)\$", note = "mês abreviado sem ponto: nov"),
+                Example("\$tc(split, df(\"EEEE\"), \"-\", 0)\$", note = "dia sem \"-feira\": terça"),
+                Example("\$tc(cap, tc(split, df(\"EEEE\"), \"-\", 0))\$", note = "com inicial maiúscula: Terça"),
+                Example("\$tc(up, tc(split, df(\"EEE\"), \".\", 0))\$ \$df(\"dd\")\$", note = "TER 17")
+            )
+        ),
+        Entry(
+            id = "receita_saudacao",
+            group = "Receitas",
+            signature = "Saudação por horário",
+            summary = "if com várias condições: a primeira verdadeira vence; o último valor é o padrão.",
+            examples = listOf(
+                Example("\$if(df(\"H\") < 12, \"Bom dia\", df(\"H\") < 18, \"Boa tarde\", \"Boa noite\")\$", "Boa noite")
+            )
+        ),
+        Entry(
+            id = "receita_bateria",
+            group = "Receitas",
+            signature = "Bateria e cor de alerta",
+            summary = "Nível com raio ao carregar; a segunda fórmula vai no ƒx de Cor para ficar vermelho abaixo de 20%.",
+            examples = listOf(
+                Example("\$bi(level)\$%\$if(bi(charging), \" ⚡\", \"\")\$", "60% ⚡"),
+                Example("\$if(bi(level) < 20, \"#FFFF5A5A\", \"#FFFFFFFF\")\$", "#FFFFFFFF")
+            )
+        ),
+        Entry(
+            id = "receita_musica",
+            group = "Receitas",
+            signature = "Música tocando",
+            summary = "Texto que muda quando há mídia em reprodução; use no campo Visível quando para esconder o item parado.",
+            examples = listOf(
+                Example("\$if(mi(playing), \"Tocando agora\", \"Nada tocando\")\$", "Tocando agora")
+            )
+        ),
+        Entry(
+            id = "receita_clima",
+            group = "Receitas",
+            signature = "Clima resumido",
+            summary = "Temperatura e cidade definida em Dados › Local do clima.",
+            examples = listOf(
+                Example("\$wi(temp)\$° em \$wi(city)\$", "24° em São Paulo")
             )
         )
     )
