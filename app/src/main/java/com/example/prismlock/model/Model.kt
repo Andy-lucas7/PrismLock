@@ -29,6 +29,21 @@ data class MotionScene(
 ) {
     fun maxShiftPx(screenWidthPx: Int): Float =
         48f * (screenWidthPx.coerceAtLeast(1) / 1080f) * intensity.coerceIn(0f, 2f)
+
+    /**
+     * Menor escala (em torno do centro) que mantém a tela coberta com o fundo deslocado em
+     * (bgShiftX, bgShiftY). É 1 com o celular parado, então o enquadramento em repouso é idêntico ao
+     * frame pré-composto e ao vidro; cresce de forma contínua só enquanto há inclinação. O recorte 3D
+     * usa a MESMA escala do fundo de onde foi recortado (só o deslocamento muda entre os planos).
+     */
+    fun coverScale(bgShiftX: Float, bgShiftY: Float, screenWidthPx: Int, screenHeightPx: Int): Float {
+        val w = screenWidthPx.coerceAtLeast(1).toFloat()
+        val h = screenHeightPx.coerceAtLeast(1).toFloat()
+        val needX = 2f * kotlin.math.abs(bgShiftX) / w
+        val needY = 2f * kotlin.math.abs(bgShiftY) / h
+        val need = maxOf(needX, needY)
+        return if (need <= 1e-5f) 1f else 1f + need + 1f / minOf(w, h)
+    }
 }
 
 @Serializable
