@@ -746,6 +746,7 @@ class PrismWallpaperService : WallpaperService() {
                     it.setSource(uri, baseW, baseH, WallpaperBaker.resolvePrimaryBlurPx(project, baseW / 1080f))
                 }
                 vr.minFrameIntervalNs = power.minFrameIntervalNs()
+                vr.frostedEnabled = project.layers.flatten().any { (n, _) -> !n.hidden && (n.fill == Fill.GLASS || n.fill == Fill.CRYSTAL) }
                 vr.play()
             } else {
                 // Fora da tela de bloqueio visível o vídeo não aparece: libera MediaPlayer, contexto EGL e

@@ -200,7 +200,7 @@ private fun QuickGlobalChip(
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             )
             GlobalType.COLOR -> {
-                val argb = KustomFormulaEngine.evalColor(g.value, Env(), LocalDateTime.now()) ?: 0xFFFFFFFF.toInt()
+                val argb = remember(g.value) { KustomFormulaEngine.evalColor(g.value, Env(), LocalDateTime.now()) ?: 0xFFFFFFFF.toInt() }
                 Box(
                     Modifier
                         .size(26.dp)

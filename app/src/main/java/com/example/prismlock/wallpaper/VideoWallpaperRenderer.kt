@@ -66,6 +66,9 @@ class VideoWallpaperRenderer(
 
     /** Limite de quadros entregues (ns entre quadros; 0 = FPS original). Quadros pulados não passam pelo blur nem redesenham o wallpaper. */
     @Volatile var minFrameIntervalNs: Long = 0L
+
+    /** Sem camadas de vidro/cristal o quadro desfocado não é usado: pula o passe de blur inteiro (2 FBOs + 1 swap por quadro). */
+    @Volatile var frostedEnabled: Boolean = true
     private val frameGate = FrameGate()
 
     private var glThread: HandlerThread? = null
@@ -378,11 +381,11 @@ class VideoWallpaperRenderer(
         val winAttribs = intArrayOf(EGL14.EGL_NONE)
 
         val sReader = ImageReader.newInstance(
-            w, h, PixelFormat.RGBA_8888, 5,
+            w, h, PixelFormat.RGBA_8888, 4,
             HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT
         )
         val fReader = ImageReader.newInstance(
-            bw, bh, PixelFormat.RGBA_8888, 5,
+            bw, bh, PixelFormat.RGBA_8888, 4,
             HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT
         )
         sharpReader = sReader
@@ -498,6 +501,8 @@ class VideoWallpaperRenderer(
         EGLExt.eglPresentationTimeANDROID(eglDisplay, sharpEglSurface, System.nanoTime())
         EGL14.eglSwapBuffers(eglDisplay, sharpEglSurface)
 
+        val withFrosted = frostedEnabled
+        if (withFrosted) {
         // Pass 2: downscale OES -> FBO_A -> H-Blur FBO_B -> V-Blur frostedEglSurface
         EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboA)
@@ -519,9 +524,12 @@ class VideoWallpaperRenderer(
         drawQuadBlur(texB, 0f, step / blurH.toFloat())
         EGLExt.eglPresentationTimeANDROID(eglDisplay, frostedEglSurface, System.nanoTime())
         EGL14.eglSwapBuffers(eglDisplay, frostedEglSurface)
+        } else {
+            EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)
+        }
 
         val newSharpImg = sReader.acquireLatestImage()
-        val newFrostedImg = fReader.acquireLatestImage()
+        val newFrostedImg = if (withFrosted) fReader.acquireLatestImage() else null
         if (newSharpImg == null) {
             newFrostedImg?.close()
             return
