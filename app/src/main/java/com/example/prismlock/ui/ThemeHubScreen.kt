@@ -282,7 +282,8 @@ fun ThemeHubScreen(
     onReplayHero: () -> Unit = {},
     showBatteryPrompt: Boolean = false,
     onDismissBatteryPrompt: () -> Unit = {},
-    onRequestIgnoreBatteryOptimizations: () -> Unit = {}
+    onRequestIgnoreBatteryOptimizations: () -> Unit = {},
+    onCommitGlobals: (Project) -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val appCtx = ctx.applicationContext
@@ -1080,6 +1081,13 @@ fun ThemeHubScreen(
             }
 
             Spacer(Modifier.weight(0.45f))
+
+            if (currentTheme != null) {
+                HubQuickGlobals(
+                    project = currentTheme,
+                    onCommit = onCommitGlobals
+                )
+            }
 
             // Modern Borderless Frosted Floating Pill Dock with Circular Icons
             if (currentTheme != null) {

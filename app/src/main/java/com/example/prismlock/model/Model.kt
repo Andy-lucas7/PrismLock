@@ -86,7 +86,9 @@ data class GlobalVar(
     val name: String,
     val type: GlobalType = GlobalType.SWITCH,
     val value: String = "0",
-    val options: List<String> = emptyList()
+    val options: List<String> = emptyList(),
+    /** Aparece em "Ajustes rápidos" no cartão do Hub, para mudar sem abrir o editor. */
+    val exposed: Boolean = false
 )
 
 @Serializable

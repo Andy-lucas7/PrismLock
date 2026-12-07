@@ -153,6 +153,7 @@ import com.example.prismlock.engine.LaunchableApp
 import com.example.prismlock.engine.LiquidGlassRenderer
 import com.example.prismlock.engine.TouchActionExecutor
 import com.example.prismlock.engine.WallpaperBaker
+import com.example.prismlock.SaveState
 import com.example.prismlock.model.Align
 import com.example.prismlock.model.Anchor
 import com.example.prismlock.model.Blend
@@ -172,6 +173,13 @@ import com.example.prismlock.model.TouchAction
 import com.example.prismlock.model.TouchActionType
 import com.example.prismlock.model.copyDeep
 import com.example.prismlock.model.find
+import com.example.prismlock.model.ungroupStack
+import com.example.prismlock.model.topLevelOf
+import com.example.prismlock.model.removeAll
+import com.example.prismlock.model.isRoot
+import com.example.prismlock.model.insertSmart
+import com.example.prismlock.model.groupIntoStack
+import com.example.prismlock.model.duplicateAll
 import com.example.prismlock.model.aligned
 import com.example.prismlock.model.distributed
 import com.example.prismlock.model.flipped
@@ -335,7 +343,10 @@ fun StudioScreen(
     canRedo: Boolean = false,
     onUndo: () -> Unit = {},
     onRedo: () -> Unit = {},
-    onNextWallpaper: (() -> Unit)? = null
+    onNextWallpaper: (() -> Unit)? = null,
+    saveState: SaveState = SaveState.Idle,
+    onReplaceSvg: () -> Unit = {},
+    onRetrySave: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     var tab by remember(project.id) { mutableStateOf(StudioTab.LAYERS) }
@@ -390,6 +401,99 @@ fun StudioScreen(
     }
     fun commitLayers(next: List<LayerNode>) {
         if (next != latestProject.layers) onCommitProject(latestProject.copy(layers = next))
+    }
+    var layerClipboard by remember { mutableStateOf<List<LayerNode>>(emptyList()) }
+    var renamingLayer by remember(project.id) { mutableStateOf<LayerNode?>(null) }
+    var formulaLayer by remember(project.id) { mutableStateOf<LayerNode?>(null) }
+    fun runItemAction(action: ItemAction) {
+        val p = latestProject
+        val sel = p.layers.find(selectedId) ?: return
+        val ids = if (latestMulti.size > 1) latestMulti else setOf(sel.id)
+        val top = p.layers.topLevelOf(ids)
+        val stackUnit = 1080f to 1080f * canvasProbe.baseH / canvasProbe.baseW.coerceAtLeast(1)
+        when (action) {
+            ItemAction.SELECT_PARENT -> p.layers.parentOf(sel.id)?.let { selectSingle(it.id) }
+            ItemAction.LOCK_TOGGLE -> {
+                val lock = !sel.locked
+                commitLayers(p.layers.mapAll(ids) { it.copy(locked = lock) })
+            }
+            ItemAction.COPY, ItemAction.CUT -> {
+                layerClipboard = top.mapNotNull { p.layers.find(it) }
+                if (action == ItemAction.CUT) {
+                    commitLayers(p.layers.removeAll(top))
+                    selectSingle(null)
+                }
+                Toast.makeText(ctx, if (action == ItemAction.CUT) "Recortado" else "Copiado", Toast.LENGTH_SHORT).show()
+            }
+            ItemAction.PASTE -> {
+                var layers = p.layers
+                val pasted = layerClipboard.map { src ->
+                    src.copyDeep().copy(x = (src.x + 0.02f).coerceIn(0f, 1f), y = (src.y + 0.02f).coerceIn(0f, 1f))
+                }
+                var anchorId: String? = sel.id
+                for (n in pasted) {
+                    layers = layers.insertSmart(anchorId, n)
+                    anchorId = n.id
+                }
+                commitLayers(layers)
+                if (pasted.size > 1) {
+                    multiIdsRaw = pasted.mapTo(LinkedHashSet()) { it.id }
+                    onSelectLayer(pasted.last().id)
+                } else {
+                    pasted.firstOrNull()?.let { selectSingle(it.id) }
+                }
+            }
+            ItemAction.DUPLICATE -> {
+                val (next, copies) = p.layers.duplicateAll(top)
+                commitLayers(next)
+                if (copies.size > 1) {
+                    multiIdsRaw = copies.toCollection(LinkedHashSet())
+                    onSelectLayer(copies.last())
+                } else {
+                    copies.firstOrNull()?.let { selectSingle(it) }
+                }
+            }
+            ItemAction.RENAME -> renamingLayer = sel
+            ItemAction.SELECT_ALL -> {
+                val all = p.layers.filter { it.type != LayerType.DEPTH }.mapTo(LinkedHashSet()) { it.id }
+                multiMode = true
+                multiIdsRaw = all
+                onSelectLayer(all.lastOrNull())
+            }
+            ItemAction.GROUP -> {
+                val res = p.layers.groupIntoStack(top, canvasProbe.normBoxes(), stackUnit)
+                if (res == null) {
+                    Toast.makeText(ctx, "Para agrupar, escolha itens do mesmo nível", Toast.LENGTH_SHORT).show()
+                } else {
+                    commitLayers(res.first)
+                    multiMode = false
+                    selectSingle(res.second)
+                }
+            }
+            ItemAction.UNGROUP -> {
+                commitLayers(p.layers.ungroupStack(sel.id, canvasProbe.normBoxes()))
+                selectSingle(null)
+            }
+            ItemAction.FORWARD, ItemAction.BACKWARD -> {
+                var layers = p.layers
+                val sign = if (action == ItemAction.FORWARD) 1 else -1
+                for (id in top) layers = layers.move(id, if (layers.isRoot(id)) sign else -sign)
+                commitLayers(layers)
+            }
+            ItemAction.COPY_STYLE -> {
+                styleClipboard = sel
+                Toast.makeText(ctx, "Estilo copiado", Toast.LENGTH_SHORT).show()
+            }
+            ItemAction.PASTE_STYLE -> styleClipboard?.let { src -> commitLayers(p.layers.mapAll(ids) { it.withStyleOf(src) }) }
+            ItemAction.EDIT_FORMULA -> formulaLayer = sel
+            ItemAction.REPLACE_SVG -> onReplaceSvg()
+            ItemAction.REPLACE_IMAGE -> onPickLayerImage()
+            ItemAction.DELETE -> {
+                commitLayers(p.layers.removeAll(top))
+                multiMode = false
+                selectSingle(null)
+            }
+        }
     }
     var showOverflowMenu by remember(project.id) { mutableStateOf(false) }
     var showRenameDialog by remember(project.id) { mutableStateOf(false) }
@@ -591,6 +695,7 @@ fun StudioScreen(
                             )
                         }
                     }
+                    SaveStatusChip(state = saveState, onRetry = onRetrySave)
                 }
 
                 // Right: Undo/Redo, Layer Lock, Collapse inspector, 3-dots menu
@@ -626,24 +731,15 @@ fun StudioScreen(
                         }
                     }
                     if (selected != null) {
-                        IconButton(
-                            onClick = { onUpdateLayer(selected.id) { it.copy(locked = !it.locked) } },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .frostedChrome(
-                                    shape = CircleShape,
-                                    elevation = 8.dp,
-                                    borderColor = if (selected.locked) PrismColors.PureWhite else PrismColors.GlassBorder
-                                )
-                                .background(if (selected.locked) PrismColors.PureWhite else Color.Transparent, CircleShape)
-                        ) {
-                            Icon(
-                                if (selected.locked) MIcons.Rounded.Lock else MIcons.Rounded.LockOpen,
-                                contentDescription = "Travar camada",
-                                tint = if (selected.locked) PrismColors.PureBlack else PrismColors.PureWhite,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                        ItemActionsButton(
+                            selected = selected,
+                            multiCount = multiIds.size,
+                            hasParent = project.layers.parentOf(selected.id) != null,
+                            isRoot = project.layers.isRoot(selected.id),
+                            canPaste = layerClipboard.isNotEmpty(),
+                            canPasteStyle = styleClipboard != null,
+                            onAction = { runItemAction(it) }
+                        )
                     }
 
                     IconButton(
@@ -1084,6 +1180,38 @@ fun StudioScreen(
         }
 
         // Rename Current Screen dialog
+        renamingLayer?.let { target ->
+            FocusedInputDialog(
+                title = "Nome do item",
+                initialValue = target.name,
+                placeholder = "Camada",
+                confirmLabel = "Renomear",
+                onDismiss = { renamingLayer = null },
+                onConfirm = { v ->
+                    val clean = v.trim()
+                    if (clean.isNotEmpty()) commitLayers(latestProject.layers.mapNode(target.id) { it.copy(name = clean) })
+                    renamingLayer = null
+                }
+            )
+        }
+
+        formulaLayer?.let { target ->
+            FxExpressionDialog(
+                title = "Texto da camada",
+                initialValue = target.text,
+                placeholder = "\$df(\"HH:mm\")\$",
+                exampleHint = "Texto livre com blocos \$...\$ e tags {HH}. Abra o Dicionário para ver todas as funções.",
+                env = env,
+                globals = globalsMap,
+                projectGlobals = project.globals,
+                onDismiss = { formulaLayer = null },
+                onConfirm = { v ->
+                    commitLayers(latestProject.layers.mapNode(target.id) { it.copy(text = v) })
+                    formulaLayer = null
+                }
+            )
+        }
+
         if (showDictionary) {
             val selectedText = selected?.takeIf { it.type == LayerType.TEXT }
             FxDictionaryDialog(
@@ -1304,6 +1432,43 @@ private fun MultiSelectToggle(active: Boolean, count: Int, onClick: () -> Unit) 
                     .border(1.dp, PrismColors.PureBlack, CircleShape)
                     .padding(horizontal = 4.dp)
             )
+        }
+    }
+}
+
+/** Salvando / Salvo / Falhou: some sozinho quando está tudo salvo; em falha vira botão de tentar de novo. */
+@Composable
+private fun SaveStatusChip(state: SaveState, onRetry: () -> Unit) {
+    var showSaved by remember { mutableStateOf(false) }
+    LaunchedEffect(state) {
+        if (state is SaveState.Saved) {
+            showSaved = true
+            kotlinx.coroutines.delay(1_600)
+            showSaved = false
+        }
+    }
+    val failed = state as? SaveState.Failed
+    val label = when {
+        failed != null -> "Falhou · tentar"
+        state is SaveState.Saving || state is SaveState.Pending -> "Salvando…"
+        showSaved -> "Salvo"
+        else -> null
+    }
+    AnimatedVisibility(
+        visible = label != null,
+        enter = fadeIn(PrismMotion.fastTween()),
+        exit = fadeOut(PrismMotion.baseTween())
+    ) {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (failed != null) Color(0x33FF5A5A) else Color(0x14FFFFFF))
+                .border(1.dp, if (failed != null) Color(0x99FF5A5A) else PrismColors.GlassBorder, RoundedCornerShape(14.dp))
+                .clickable(enabled = failed != null, onClickLabel = "Tentar salvar de novo", onClick = onRetry)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label.orEmpty(), color = if (failed != null) Color(0xFFFFB4B4) else PrismColors.MutedZinc, fontSize = 10.sp, maxLines = 1)
         }
     }
 }

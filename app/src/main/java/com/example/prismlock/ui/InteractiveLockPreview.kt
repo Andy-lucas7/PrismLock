@@ -119,7 +119,8 @@ private fun hitTestLayer(
     val pt = floatArrayOf(x, y)
     for (box in hits.asReversed()) {
         val node = layers.find(box.id) ?: continue
-        if (node.locked || node.type == LayerType.DEPTH) continue
+        // Travado continua selecionável (só não arrasta: o gesto usa lockedDragId = null).
+        if (node.type == LayerType.DEPTH) continue
         pt[0] = x
         pt[1] = y
         box.invMatrix.mapPoints(pt)
@@ -563,7 +564,15 @@ fun InteractiveLockPreview(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 currentOnToggleMulti(rootId ?: picked.id)
                             } else if (!currentMultiMode) {
-                                currentOnSelectLayer(picked?.id)
+                                // Grupo primeiro: o 1º toque seleciona a pilha inteira; tocar de novo dentro dela entra no item.
+                                val target = if (picked != null && rootId != null && rootId != picked.id) {
+                                    val sel = currentSelectedId
+                                    val insideGroup = sel != null && (sel == rootId || currentProject.layers.rootIdOf(sel) == rootId)
+                                    if (insideGroup) picked.id else rootId
+                                } else {
+                                    picked?.id
+                                }
+                                currentOnSelectLayer(target)
                             }
                         } else {
                             currentOnFlushSave()

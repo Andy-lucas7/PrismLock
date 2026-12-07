@@ -294,6 +294,22 @@ internal fun GlobalsTab(
                                 )
                             }
                             Text(gvExpr, color = PrismColors.MutedZinc, fontSize = 10.sp)
+                            Text(
+                                if (g.exposed) "No Hub ✓" else "Mostrar no Hub",
+                                color = if (g.exposed) PrismColors.PureWhite else PrismColors.MutedZinc,
+                                fontSize = 10.sp,
+                                fontWeight = if (g.exposed) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier
+                                    .padding(top = 3.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .border(1.dp, if (g.exposed) PrismColors.PureWhite else PrismColors.GlassBorder, RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        onCommitProject(project.copy(globals = project.globals.map {
+                                            if (it.name.equals(g.name, ignoreCase = true)) it.copy(exposed = !it.exposed) else it
+                                        }))
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
                         }
 
                         when (g.type) {

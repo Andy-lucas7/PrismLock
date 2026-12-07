@@ -123,24 +123,61 @@ import kotlinx.serialization.json.Json
 import java.util.UUID
 import kotlin.math.roundToInt
 
+/** Estado do salvamento do projeto em edição, mostrado no Estúdio. */
+internal sealed interface SaveState {
+    data object Idle : SaveState
+    data object Pending : SaveState
+    data object Saving : SaveState
+    data object Saved : SaveState
+    data class Failed(val attempt: Int, val reason: String) : SaveState
+}
+
 internal object PendingSave {
     private val ref = AtomicReference<Project?>(null)
+    private val _state = kotlinx.coroutines.flow.MutableStateFlow<SaveState>(SaveState.Idle)
+    val state: kotlinx.coroutines.flow.StateFlow<SaveState> = _state
 
     fun set(p: Project) {
         ref.set(p)
+        if (_state.value !is SaveState.Failed) _state.value = SaveState.Pending
     }
 
     // Serializes writers: the snapshot is taken under the lock, so a slower earlier flush can never
     // land after (and overwrite) a newer one.
     private val writeLock = kotlinx.coroutines.sync.Mutex()
 
+    /** Grava o último projeto pendente. Em falha, ele volta para a fila (se nada mais novo chegou) para tentar de novo. */
     suspend fun flush(ctx: Context) {
         writeLock.withLock {
             val p = ref.getAndSet(null) ?: return@withLock
-            withContext(NonCancellable) {
-                if (p.isWidget) ProjectStore.upsertWidget(ctx, p) else ProjectStore.upsertTheme(ctx, p)
+            _state.value = SaveState.Saving
+            val error = withContext(NonCancellable) {
+                try {
+                    if (p.isWidget) ProjectStore.upsertWidget(ctx, p) else ProjectStore.upsertTheme(ctx, p)
+                    null
+                } catch (e: java.io.IOException) {
+                    e
+                } catch (e: kotlinx.serialization.SerializationException) {
+                    e
+                } catch (e: IllegalStateException) {
+                    e
+                }
+            }
+            if (error == null) {
+                _state.value = if (ref.get() != null) SaveState.Pending else SaveState.Saved
+            } else {
+                android.util.Log.w("PendingSave", "Falha ao salvar ${p.id}", error)
+                ref.compareAndSet(null, p)
+                val prev = _state.value
+                val attempt = (prev as? SaveState.Failed)?.attempt?.plus(1) ?: 1
+                _state.value = SaveState.Failed(attempt, error.message ?: error.javaClass.simpleName)
             }
         }
+    }
+
+    /** Depois de "Tentar de novo" o contador recomeça. */
+    fun resetFailures() {
+        if (_state.value is SaveState.Failed) _state.value = if (ref.get() != null) SaveState.Pending else SaveState.Idle
     }
 }
 
@@ -300,6 +337,15 @@ private fun PrismApp() {
         saveFlow.debounce(400).collectLatest {
             PendingSave.flush(ctx.applicationContext)
         }
+    }
+
+    val saveState by PendingSave.state.collectAsStateWithLifecycle()
+    // Novas tentativas automáticas em 2, 5 e 15 s; depois disso só pelo botão.
+    LaunchedEffect(saveState) {
+        val failed = saveState as? SaveState.Failed ?: return@LaunchedEffect
+        val wait = when (failed.attempt) { 1 -> 2_000L; 2 -> 5_000L; 3 -> 15_000L; else -> return@LaunchedEffect }
+        kotlinx.coroutines.delay(wait)
+        PendingSave.flush(ctx.applicationContext)
     }
 
     var previewUri by remember { mutableStateOf<String?>(null) }
@@ -666,14 +712,25 @@ private fun PrismApp() {
         }
     }
 
+    // Com um SVG selecionado em "Trocar SVG…", o arquivo novo substitui o desenho dele; senão vira camada nova.
+    var svgReplaceId by remember { mutableStateOf<String?>(null) }
     val svgPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val replaceId = svgReplaceId
+        svgReplaceId = null
         if (uri != null) {
             scope.launch {
                 val svg = withContext(Dispatchers.IO) { Icons.importSvg(ctx, uri) }
                 if (svg != null) {
-                    val n = LayerNode(name = "SVG", type = LayerType.SVG, svgData = svg.data, svgW = svg.w, svgH = svg.h, w = 140f, h = 140f)
-                    commit(editingProject.copy(layers = editingProject.layers + n))
-                    selectedLayerId = n.id
+                    val target = replaceId?.let { editingProject.layers.find(it) }?.takeIf { it.type == LayerType.SVG }
+                    if (target != null) {
+                        commit(editingProject.copy(layers = editingProject.layers.mapNode(target.id) {
+                            it.copy(svgData = svg.data, svgW = svg.w, svgH = svg.h)
+                        }))
+                    } else {
+                        val n = LayerNode(name = "SVG", type = LayerType.SVG, svgData = svg.data, svgW = svg.w, svgH = svg.h, w = 140f, h = 140f)
+                        commit(editingProject.copy(layers = editingProject.layers + n))
+                        selectedLayerId = n.id
+                    }
                 }
             }
         }
@@ -958,10 +1015,24 @@ private fun PrismApp() {
                         }
                         runCatching { ctx.startActivity(intent) }
                         scope.launch { ProjectStore.setBatteryPromptDismissed(ctx, true) }
+                    },
+                    onCommitGlobals = { p ->
+                        scope.launch {
+                            when {
+                                p.isWidget -> ProjectStore.upsertWidget(ctx, p)
+                                p.id == activeApplied.id -> ProjectStore.save(ctx, p)
+                                else -> ProjectStore.upsertTheme(ctx, p)
+                            }
+                        }
                     }
                 )
 
                 AppScreen.STUDIO -> StudioScreen(
+                    saveState = saveState,
+                    onRetrySave = {
+                        PendingSave.resetFailures()
+                        scope.launch { PendingSave.flush(ctx.applicationContext) }
+                    },
                     renderer = renderer,
                     project = editingProject,
                     selectedId = selectedLayerId,
@@ -1067,7 +1138,14 @@ private fun PrismApp() {
                             }
                         }
                     },
-                    onImportSvg = { svgPicker.launch(arrayOf("image/svg+xml", "*/*")) },
+                    onImportSvg = {
+                        svgReplaceId = null
+                        svgPicker.launch(arrayOf("image/svg+xml", "*/*"))
+                    },
+                    onReplaceSvg = {
+                        svgReplaceId = selectedLayerId
+                        svgPicker.launch(arrayOf("image/svg+xml", "*/*"))
+                    },
                     onPickLayerImage = { layerImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     onAddCustomAsset = { alias ->
                         pendingAssetAlias = alias
