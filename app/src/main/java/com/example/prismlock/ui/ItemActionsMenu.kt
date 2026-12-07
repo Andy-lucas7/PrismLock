@@ -21,7 +21,7 @@ import androidx.compose.material.icons.rounded.LayersClear
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.SelectAll
-import androidx.compose.material.icons.rounded.Shapes
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.SubdirectoryArrowLeft
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.ViewAgenda
@@ -122,7 +122,7 @@ internal fun ItemActionsButton(
             item("Colar estilo", MIcons.Rounded.ContentPaste, ItemAction.PASTE_STYLE, enabled = canPasteStyle)
             if (!many) when (selected.type) {
                 LayerType.TEXT -> item("Editar fórmula ƒx…", MIcons.Rounded.Code, ItemAction.EDIT_FORMULA)
-                LayerType.SVG -> item("Trocar SVG…", MIcons.Rounded.Shapes, ItemAction.REPLACE_SVG)
+                LayerType.SVG -> item("Trocar SVG…", MIcons.Rounded.Category, ItemAction.REPLACE_SVG)
                 LayerType.IMAGE -> item("Trocar imagem…", MIcons.Rounded.Image, ItemAction.REPLACE_IMAGE)
                 else -> Unit
             }

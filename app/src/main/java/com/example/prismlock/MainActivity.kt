@@ -124,7 +124,7 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 /** Estado do salvamento do projeto em edição, mostrado no Estúdio. */
-internal sealed interface SaveState {
+sealed interface SaveState {
     data object Idle : SaveState
     data object Pending : SaveState
     data object Saving : SaveState
