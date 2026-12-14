@@ -315,6 +315,17 @@ object VStem {
                     }
                 }
             }
+            // Equilíbrio entre bojo e perna (6, 9, 5): sem isso o bojo, que tem os dois lados
+            // verticais, leva quase todo o alongamento e a perna/haste fica curta. Uma âncora no meio
+            // do glifo faz cada metade crescer na mesma proporção, como as duas voltas do 8.
+            val h = ymax - ymin
+            val mid = (ymin + ymax) * 0.5f
+            if (h > lines.upem * 0.3f && anchors.none { abs(it - mid) < h * 0.2f }) {
+                val i = anchors.indexOfFirst { it > mid }
+                if (i > 0 && hasStem(anchors[i - 1], mid) && hasStem(mid, anchors[i])) {
+                    anchors = (anchors.toList() + mid).sorted().toFloatArray()
+                }
+            }
         }
         val nodes = ArrayList<Float>()
         val cellW = ArrayList<Float>()
