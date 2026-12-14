@@ -396,22 +396,51 @@ internal fun LayersTab(
     }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        var showAddMenu by remember { mutableStateOf(false) }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .border(1.dp, PrismColors.GlassBorder, RoundedCornerShape(14.dp))
+                .clickable { showAddMenu = true }
+                .padding(vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            items(quickAdds, key = { it.label }) { qa ->
-                QuickAddTile(qa.label, qa.icon, qa.rotate) {
-                    val make = qa.make
-                    if (make == null) onImportSvg() else add(make())
+            Icon(MIcons.Rounded.Add, null, tint = PrismColors.PureWhite, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Adicionar camada", color = PrismColors.PureWhite, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
+        if (showAddMenu) {
+            androidx.compose.ui.window.Dialog(onDismissRequest = { showAddMenu = false }) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .frostedChrome(shape = RoundedCornerShape(24.dp), dense = true, elevation = 24.dp)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("Adicionar camada", color = PrismColors.PureWhite, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    val tiles = quickAdds.map { qa ->
+                        Triple(qa.label, qa.icon) { val make = qa.make; if (make == null) onImportSvg() else add(make()) }
+                    } + listOfNotNull(
+                        if (!project.isWidget && project.layers.none { it.type == LayerType.DEPTH }) {
+                            Triple("3D", MIcons.Rounded.Layers) { add(LayerNode(name = "Sujeito 3D", type = LayerType.DEPTH)) }
+                        } else null,
+                        Triple("Modelos", MIcons.Rounded.AutoAwesomeMotion, onOpenPresets)
+                    )
+                    tiles.chunked(4).forEach { rowTiles ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rowTiles.forEach { (label, icon, action) ->
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    QuickAddTile(label, icon, quickAdds.firstOrNull { it.label == label }?.rotate ?: 0f) { showAddMenu = false; action() }
+                                }
+                            }
+                            repeat(4 - rowTiles.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
                 }
             }
-            if (!project.isWidget && project.layers.none { it.type == LayerType.DEPTH }) {
-                item(key = "depth") {
-                    QuickAddTile("3D", MIcons.Rounded.Layers, 0f) { add(LayerNode(name = "Sujeito 3D", type = LayerType.DEPTH)) }
-                }
-            }
-            item(key = "presets") { QuickAddTile("Modelos", MIcons.Rounded.AutoAwesomeMotion, 0f, onOpenPresets) }
         }
 
         AnimatedVisibility(

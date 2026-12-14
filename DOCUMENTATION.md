@@ -141,7 +141,7 @@ No topo do painel inferior ficam sempre acessíveis **3 botões rápidos do proj
   - `Card 4×2` (`2.0:1`)
   - `Mídia 4×1.8` (`2.2:1`)
   - `Faixa 4×1` (`3.4:1`)
-- **Wallpaper de Referência (Refração):** escolha uma foto para simular o papel de parede sob o widget; camadas em **Blur Clássico** ou **Cristal Óptico** usam essa referência como mapa de refração óptica.
+- **Wallpaper de Referência (Refração):** escolha uma foto para simular o papel de parede sob o widget; camadas em **Fosco** ou **Cristal Óptico** usam essa referência como mapa de refração óptica.
 - **Aplicar & Fixar Widget na Tela:** salva o widget, atualiza todas as instâncias ativas e solicita a fixação no launcher.
 
 ### 4.2 Pílula 2 — `Globais ($gv)`
@@ -262,7 +262,7 @@ No topo da aba há chips para alternar rapidamente entre camadas pintáveis sem 
   1. **Sólido:** cor única definida no painel **Cor Principal** *(com botão **`ƒx`** ligado a `fxColor`)* ou por **Globais de Cor (`$gv$`)**.
   2. **Gradiente:** combina **Cor Principal** *(com **`ƒx`**)* e **Cor Secundária**, com tipo (`Linear`, `Radial`, `Circular`) e **Ângulo Grad** (`0°–360°`).
   3. **Adaptativo:** extrai automaticamente a cor harmônica predominante do papel de parede ativo *(aceita sobrescrita via **`ƒx`** em Cor Principal)*.
-  4. **Blur Clássico:** vidro fosco com desfoque gaussiano 1:1 atrás da camada (inclusive em textos, SVGs, ícones e **camadas `IMAGE`** usando o canal Alpha da imagem). Controles:
+  4. **Fosco:** vidro fosco com desfoque gaussiano 1:1 atrás da camada (inclusive em textos, SVGs, ícones e **camadas `IMAGE`** usando o canal Alpha da imagem). Controles:
      - Presets: `Blur Suave`, `Fosco Intenso`, `Vidro Fumê`.
      - **Blur Gauss**, **Saturação**, **Granulação**, **Borda Suave** e **Tint Translúcido** *(com **`ƒx`**)*.
   5. **Cristal Óptico:** shader AGSL físico com refração real da imagem/vídeo de fundo através da silhueta da camada (funciona inclusive com preenchimento 0% opaco e em **`LayerType.IMAGE` com canal Alpha como mapa de lente 3D**). Controles:

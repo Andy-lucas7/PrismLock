@@ -197,12 +197,12 @@ internal fun GlassAndColorTab(
         }
 
         StudioSection(
-            title = "Preenchimento & Vidro",
+            title = "Material",
             summary = when (node.fill) {
                 Fill.SOLID -> "Sólido"
                 Fill.GRADIENT -> "Gradiente"
                 Fill.ADAPTIVE -> "Adaptativo"
-                Fill.GLASS -> "Blur Clássico"
+                Fill.GLASS -> "Fosco"
                 Fill.CRYSTAL -> "Cristal Óptico"
                 Fill.HOLLOW -> "Vazado"
             },
@@ -213,7 +213,7 @@ internal fun GlassAndColorTab(
                     Fill.SOLID to "Sólido",
                     Fill.GRADIENT to "Gradiente",
                     Fill.ADAPTIVE to "Adaptativo",
-                    Fill.GLASS to "Blur Clássico",
+                    Fill.GLASS to "Fosco",
                     Fill.CRYSTAL to "Cristal Óptico",
                     Fill.HOLLOW to "Vazado"
                 ).forEach { (f, label) ->
@@ -293,7 +293,7 @@ internal fun GlassAndColorTab(
                         }
                     )
                 )
-                PrecisionSliderField("Blur Gauss", node.glass.blur, 0f..80f, "px", 1, onSaveFinished, onDragStateChange = onBlurDragStateChange) { v -> update { it.copy(glass = it.glass.copy(blur = v)) } }
+                PrecisionSliderField("Desfoque", node.glass.blur, 0f..80f, "px", 1, onSaveFinished, onDragStateChange = onBlurDragStateChange) { v -> update { it.copy(glass = it.glass.copy(blur = v)) } }
                 PrecisionSliderField("Saturação", node.glass.saturation, 1f..1.8f, "x", 2, onSaveFinished) { v -> update { it.copy(glass = it.glass.copy(saturation = v)) } }
                 PrecisionSliderField("Granulação", node.glass.grain, 0f..0.15f, "", 3, onSaveFinished) { v -> update { it.copy(glass = it.glass.copy(grain = v)) } }
                 PrecisionSliderField("Borda Suave", node.glass.rim.coerceIn(0f, 1f), 0f..1f, "", 2, onSaveFinished) { v -> update { it.copy(glass = it.glass.copy(rim = v)) } }

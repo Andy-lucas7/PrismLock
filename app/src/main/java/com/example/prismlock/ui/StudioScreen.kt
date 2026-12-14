@@ -718,38 +718,8 @@ fun StudioScreen(
                     SaveStatusChip(state = saveState, onRetry = onRetrySave)
                 }
 
-                // Right: Undo/Redo, Layer Lock, Collapse inspector, 3-dots menu
+                // Direita: tela cheia, seleção múltipla e menu do tema
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (canUndo || canRedo) {
-                        IconButton(
-                            onClick = onUndo,
-                            enabled = canUndo,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .frostedChrome(shape = CircleShape, elevation = 6.dp)
-                        ) {
-                            Icon(
-                                MIcons.AutoMirrored.Rounded.Undo,
-                                contentDescription = "Desfazer",
-                                tint = if (canUndo) PrismColors.PureWhite else PrismColors.TrackZinc,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onRedo,
-                            enabled = canRedo,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .frostedChrome(shape = CircleShape, elevation = 6.dp)
-                        ) {
-                            Icon(
-                                MIcons.AutoMirrored.Rounded.Redo,
-                                contentDescription = "Refazer",
-                                tint = if (canRedo) PrismColors.PureWhite else PrismColors.TrackZinc,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
                     IconButton(
                         onClick = { fullView = true },
                         modifier = Modifier
@@ -860,7 +830,7 @@ fun StudioScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(22.dp)
+                        .height(34.dp)
                         .clickable(interactionSource = null, indication = null) { panelCollapsed = !panelCollapsed }
                         .pointerInput(Unit) {
                             var total = 0f
@@ -875,6 +845,16 @@ fun StudioScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Box(Modifier.size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(PrismColors.TrackZinc))
+                    if (canUndo || canRedo) {
+                        Row(Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) {
+                            IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(34.dp)) {
+                                Icon(MIcons.AutoMirrored.Rounded.Undo, "Desfazer", tint = if (canUndo) PrismColors.PureWhite else PrismColors.TrackZinc, modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(34.dp)) {
+                                Icon(MIcons.AutoMirrored.Rounded.Redo, "Refazer", tint = if (canRedo) PrismColors.PureWhite else PrismColors.TrackZinc, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
                 }
                 // Barra de Contexto do Projeto (3 pílulas fixas acima das abas do item)
                 Row(

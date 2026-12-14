@@ -26,7 +26,7 @@ AGENTS.md — PRISMLOCK ENGINE (SYSTEM DIRECTIVES & ARCHITECTURE)
 	• Proteção uniforme por lóbulo horizontal (lobeFactor) + proteção de pontuação pequena (: / .) e deslocamento puro no eixo vertical (xFinal = x), impedindo pontas/dentes côncavos nos terminais.
 	• Fontes Samsung (/system/fonts/SamsungSharpSans*, OneUISans*, SEC*) são detectadas em runtime sem empacotar binários proprietários no APK; o app inclui 8 fontes OFL em res/font/ e sincronização SAF via custom_fonts/ com parser OpenType name.
 • Vidro e Cristal Óptico (LiquidGlassRenderer):
-	• 6 modos de preenchimento: Sólido, Gradiente, Adaptativo, Blur Clássico, Cristal Óptico (AGSL) e Vazado, incluindo camadas LayerType.IMAGE em Blur Clássico e Cristal Óptico usando o canal Alpha da imagem (extractAlpha + DST_IN) como lensHeightMap.
+	• 6 modos de preenchimento: Sólido, Gradiente, Adaptativo, Fosco, Cristal Óptico (AGSL) e Vazado, incluindo camadas LayerType.IMAGE em Fosco e Cristal Óptico usando o canal Alpha da imagem (extractAlpha + DST_IN) como lensHeightMap.
 	• No Cristal Óptico: todos os BitmapShader (sharpBg e frostedBg) usam Shader.TileMode.CLAMP e bitmaps opacos/HardwareBuffer SRGB. O jateamento (uFrostAmount) DEVE misturar diretamente sharpBg e frostedBg na leitura refratada (mix(sharpRefracted.rgb, frostedRefracted.rgb, uFrostAmount)), funcionando mesmo com preenchimento 0% opaco.
 • Profundidade 3D Seletiva & Pós-Processamento (SubjectDepthEngine + WallpaperBaker):
 	• Ativação exclusiva via selo 3D ON/OFF nas miniaturas SAF (ocultando opções de Bokeh/Color Pop quando OFF); ML Kit offline por imagem (depthOverrides) + pré-render no WallpaperBaker com 0% de custo em tempo real.
