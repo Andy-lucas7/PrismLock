@@ -149,3 +149,29 @@ private fun List<LayerNode>.moveBy(deltas: Map<String, Pair<Float, Float>>): Lis
         val d = deltas[n.id] ?: return@map n
         n.copy(x = (n.x + d.first).coerceIn(-0.5f, 1.5f), y = (n.y + d.second).coerceIn(-0.5f, 1.5f))
     }
+
+/** Faixa do controle único de tamanho do texto (px na largura base de 1080). */
+val TEXT_SIZE_RANGE = 12f..1080f
+
+/**
+ * Incorpora a escala (vezes [extra]) às medidas reais do item, deixando scale = 1. Assim o tamanho
+ * mostrado no editor é sempre o tamanho visível. Pilhas não têm medida própria e seguem usando a escala.
+ */
+fun LayerNode.withScaleFolded(extra: Float = 1f): LayerNode {
+    if (type == LayerType.STACK || type == LayerType.DEPTH) {
+        return if (extra == 1f) this else copy(scale = (scale * extra).coerceIn(0.25f, 4f))
+    }
+    val k = scale * extra
+    if (k == 1f) return this
+    return copy(
+        size = (size * k).coerceIn(TEXT_SIZE_RANGE),
+        w = (w * k).coerceIn(2f, 2000f),
+        h = (h * k).coerceIn(2f, 2000f),
+        corner = corner * k,
+        strokeWidth = strokeWidth * k,
+        shadowRadius = shadowRadius * k,
+        shadowDx = shadowDx * k,
+        shadowDy = shadowDy * k,
+        scale = 1f
+    )
+}

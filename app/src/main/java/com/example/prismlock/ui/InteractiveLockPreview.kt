@@ -64,6 +64,7 @@ import com.example.prismlock.engine.LiquidGlassRenderer
 import com.example.prismlock.engine.SmartSnap
 import com.example.prismlock.engine.TouchActionExecutor
 import com.example.prismlock.engine.WallpaperBaker
+import com.example.prismlock.model.withScaleFolded
 import com.example.prismlock.model.Fill
 import com.example.prismlock.model.LayerNode
 import com.example.prismlock.model.LayerType
@@ -454,10 +455,7 @@ fun InteractiveLockPreview(
                                         if (zoom != 1f || rot != 0f) {
                                             currentOnUpdateLayer(targetNode.id) {
                                                 val rawRot = (it.rotation + rot + 180f).mod(360f) - 180f
-                                                it.copy(
-                                                    scale = (it.scale * zoom).coerceIn(0.25f, 4f),
-                                                    rotation = rawRot
-                                                )
+                                                it.withScaleFolded(zoom).copy(rotation = rawRot)
                                             }
                                         }
                                     }

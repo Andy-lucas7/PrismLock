@@ -31,6 +31,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.LruCache
 import com.example.prismlock.data.Env
+import com.example.prismlock.model.TEXT_SIZE_RANGE
 import com.example.prismlock.model.Align
 import com.example.prismlock.model.Anchor
 import com.example.prismlock.model.Blend
@@ -1847,7 +1848,7 @@ class LiquidGlassRenderer {
             KustomFormulaEngine.evalNumeric(node.fxSize, env, now, globals)?.toFloat()?.let { sz ->
                 if (sz > 1f) {
                     out = when (out.type) {
-                        LayerType.TEXT -> out.copy(size = sz.coerceIn(8f, 600f))
+                        LayerType.TEXT -> out.copy(size = sz.coerceIn(8f, TEXT_SIZE_RANGE.endInclusive))
                         LayerType.SHAPE, LayerType.ICON, LayerType.SVG, LayerType.IMAGE -> {
                             val ratio = if (out.w > 1f) out.h / out.w else 1f
                             val nw = sz.coerceIn(8f, 2000f)

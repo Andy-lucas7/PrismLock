@@ -169,6 +169,7 @@ import com.example.prismlock.model.move
 import com.example.prismlock.model.parentOf
 import com.example.prismlock.model.removeNode
 import com.example.prismlock.model.setAboveSubject
+import com.example.prismlock.model.withScaleFolded
 import com.example.prismlock.wallpaper.WallpaperCarousel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -190,213 +191,31 @@ internal fun ShapeAndFontTab(
     onSaveFinished: () -> Unit,
     onImportFont: () -> Unit,
     onPickFontFolder: () -> Unit,
-    onRefreshFontFolder: (Boolean) -> Unit
+    onRefreshFontFolder: (Boolean) -> Unit,
+    wallPalette: List<Int> = emptyList(),
+    onOpenColorTab: () -> Unit = {}
 ) {
     if (node == null) {
         Text("Selecione uma camada", color = PrismColors.MutedZinc, fontSize = 12.sp)
         return
     }
-    var showFontListDialog by remember { mutableStateOf(false) }
-    // Already resolved off the main thread by the caller; rescanning here stalled every recomposition.
-    val allFonts = importedFonts
-
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when (node.type) {
-            LayerType.TEXT -> {
-                StudioSection(title = "Fonte, Peso & Tamanho", summary = fontDisplayLabel(node.font), initiallyExpanded = true) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                if (hasFontFolder) onRefreshFontFolder(false)
-                                showFontListDialog = true
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0x18FFFFFF)),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, PrismColors.GlassBorderStrong),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Text("Ver Lista (${allFonts.size})", fontSize = 11.sp, color = PrismColors.PureWhite, fontWeight = FontWeight.SemiBold)
-                        }
-                        OutlinedButton(
-                            onClick = onPickFontFolder,
-                            shape = RoundedCornerShape(12.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, PrismColors.GlassBorderStrong),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Icon(MIcons.Rounded.FolderOpen, contentDescription = null, tint = PrismColors.PureWhite, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("Pasta de Fontes", fontSize = 11.sp, color = PrismColors.PureWhite)
-                        }
-                        if (hasFontFolder) {
-                            IconButton(
-                                onClick = { onRefreshFontFolder(true) },
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0x18FFFFFF))
-                                    .border(1.dp, PrismColors.GlassBorder, RoundedCornerShape(10.dp))
-                            ) {
-                                Icon(MIcons.Rounded.Refresh, contentDescription = "Atualizar fontes", tint = PrismColors.PureWhite, modifier = Modifier.size(15.dp))
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = onImportFont,
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) { Text("+ TTF/OTF", fontSize = 11.sp, color = PrismColors.PureWhite) }
-                    }
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        allFonts.forEach { f ->
-                            val sel = node.font == f
-                            val previewFamily = remember(f) { FontManager.composeFontFamily(f, 400) }
-                            FilterChip(
-                                selected = sel,
-                                onClick = { update { it.copy(font = f) }; onSaveFinished() },
-                                label = {
-                                    Text(
-                                        text = fontDisplayLabel(f),
-                                        fontFamily = previewFamily,
-                                        fontSize = 13.sp,
-                                        maxLines = 1
-                                    )
-                                },
-                                colors = prismFilterChipColors(),
-                                border = prismFilterChipBorder(sel)
-                            )
-                        }
-                    }
-                    if (showFontListDialog) {
-                        Dialog(onDismissRequest = { showFontListDialog = false }) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(460.dp)
-                                    .frostedChrome(shape = RoundedCornerShape(24.dp), dense = true, elevation = 24.dp)
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Seletor Tipográfico (${allFonts.size})", color = PrismColors.PureWhite, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                                    TextButton(onClick = { showFontListDialog = false }) {
-                                        Text("Fechar", color = PrismColors.MutedZinc)
-                                    }
-                                }
-                                LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(allFonts, key = { it }) { f ->
-                                        val sel = node.font == f
-                                        val previewFamily = remember(f) { FontManager.composeFontFamily(f, 400) }
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(if (sel) PrismColors.PureWhite else Color(0x16FFFFFF))
-                                                .border(1.dp, if (sel) PrismColors.PureWhite else PrismColors.GlassBorder, RoundedCornerShape(14.dp))
-                                                .clickable {
-                                                    update { it.copy(font = f) }
-                                                    onSaveFinished()
-                                                    showFontListDialog = false
-                                                }
-                                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = fontDisplayLabel(f),
-                                                fontFamily = previewFamily,
-                                                color = if (sel) PrismColors.PureBlack else PrismColors.PureWhite,
-                                                fontSize = 16.sp,
-                                                modifier = Modifier.weight(1f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "12:45",
-                                                fontFamily = previewFamily,
-                                                color = if (sel) PrismColors.PureBlack else PrismColors.MutedZinc,
-                                                fontSize = 16.sp
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    QuickPresetRow(
-                        items = listOf(
-                            "Leve 300" to { update { it.copy(weight = 300) }; onSaveFinished() },
-                            "Regular 400" to { update { it.copy(weight = 400) }; onSaveFinished() },
-                            "Médio 500" to { update { it.copy(weight = 500) }; onSaveFinished() },
-                            "Negrito 700" to { update { it.copy(weight = 700) }; onSaveFinished() },
-                            "Extra 800" to { update { it.copy(weight = 800) }; onSaveFinished() }
-                        )
-                    )
-                    PrecisionSliderField(
-                        label = "Tamanho",
-                        value = node.size,
-                        range = 18f..420f,
-                        suffix = "px",
-                        decimals = 0,
-                        onValueChangeFinished = onSaveFinished,
-                        fxExpression = node.fxSize,
-                        fxHint = "Ex: \$if(bi(charging), 220, 180)\$ ou \$gv(tamanho)\$",
-                        env = env,
-                        globals = globalsMap,
-                        projectGlobals = project.globals,
-                        onFxChange = { expr ->
-                            update { it.copy(fxSize = expr) }
-                            onSaveFinished()
-                        }
-                    ) { v -> update { it.copy(size = v) } }
-                    val fontAxes = remember(node.font) { FontManager.axes(node.font) }
-                    val wghtAxis = fontAxes.firstOrNull { it.tag == "wght" }
-                    val weightRange = if (wghtAxis != null) {
-                        val minW = wghtAxis.min.coerceIn(1f, 999f)
-                        val maxW = wghtAxis.max.coerceIn(minW + 1f, 1000f)
-                        minW..maxW
-                    } else 100f..900f
-                    PrecisionSliderField("Peso", node.weight.toFloat().coerceIn(weightRange), weightRange, "", 0, onSaveFinished) { v ->
-                        update { it.copy(weight = v.roundToInt(), axes = if ("wght" in it.axes) it.axes - "wght" else it.axes) }
-                    }
-                }
-
-                StudioSection(
-                    title = "Elasticidade, Kerning & Alinhamento",
-                    summary = "${"%.2f".format(node.stretch)}x · ${alignLabel(node.align)}",
-                    initiallyExpanded = true
-                ) {
-                    QuickPresetRow(
-                        items = listOf(
-                            "Clássico 1.0x" to { update { it.copy(stretch = 1.0f) }; onSaveFinished() },
-                            "Alto 1.4x" to { update { it.copy(stretch = 1.4f, strokeCompensation = 1.0f) }; onSaveFinished() },
-                            "Editorial 1.8x" to { update { it.copy(stretch = 1.8f, strokeCompensation = 1.0f) }; onSaveFinished() },
-                            "Ultra 2.4x" to { update { it.copy(stretch = 2.4f, strokeCompensation = 1.0f) }; onSaveFinished() }
-                        )
-                    )
-                    PrecisionSliderField("Elasticidade", node.stretch, 1f..3f, "x", 2, onSaveFinished) { v -> update { it.copy(stretch = v) } }
-                    PrecisionSliderField("Comp. Traço", node.strokeCompensation, 0f..1.2f, "x", 2, onSaveFinished) { v -> update { it.copy(strokeCompensation = v) } }
-                    PrecisionSliderField("Kerning", node.letterSpacing, -0.15f..0.6f, "em", 2, onSaveFinished) { v -> update { it.copy(letterSpacing = v) } }
-                    PrecisionSliderField("Entrelinha", node.lineSpacing, -0.6f..1f, "", 2, onSaveFinished) { v -> update { it.copy(lineSpacing = v) } }
-                    FontManager.axes(node.font).filter { it.tag != "wght" }.forEach { ax ->
-                        val cur = node.axes[ax.tag] ?: ax.def
-                        PrecisionSliderField("Eixo ${ax.tag}", cur, ax.min..ax.max, "", 1, onSaveFinished) { v -> update { it.copy(axes = it.axes + (ax.tag to v)) } }
-                    }
-                    Text("Alinhamento", fontSize = 11.sp, color = PrismColors.MutedZinc)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Align.entries.forEach { a ->
-                            val sel = node.align == a
-                            FilterChip(selected = sel, onClick = { update { it.copy(align = a) }; onSaveFinished() }, label = { Text(alignLabel(a), fontSize = 11.sp) }, colors = prismFilterChipColors(), border = prismFilterChipBorder(sel))
-                        }
-                    }
-                }
-            }
+            LayerType.TEXT -> TextStyleEditor(
+                node = node,
+                project = project,
+                env = env,
+                globalsMap = globalsMap,
+                fonts = importedFonts,
+                wallPalette = wallPalette,
+                hasFontFolder = hasFontFolder,
+                update = update,
+                onSaveFinished = onSaveFinished,
+                onImportFont = onImportFont,
+                onPickFontFolder = onPickFontFolder,
+                onRefreshFontFolder = onRefreshFontFolder,
+                onOpenColorTab = onOpenColorTab
+            )
             LayerType.SHAPE, LayerType.ICON, LayerType.SVG, LayerType.IMAGE -> {
                 if (node.type == LayerType.SHAPE) {
                     StudioSection(title = "Geometria da Forma", summary = shapeLabel(node.shape), initiallyExpanded = true) {
@@ -408,24 +227,24 @@ internal fun ShapeAndFontTab(
                         }
                     }
                 }
-                StudioSection(title = "Dimensões & Cantos", summary = "${node.w.roundToInt()}×${node.h.roundToInt()}", initiallyExpanded = true) {
+                StudioSection(title = "Dimensões & Cantos", summary = "${(node.w * node.scale).roundToInt()}×${(node.h * node.scale).roundToInt()}", initiallyExpanded = true) {
                     QuickPresetRow(
                         items = listOf(
-                            "Quadrado" to { update { it.copy(w = 180f, h = 180f, corner = 32f) }; onSaveFinished() },
-                            "Pílula" to { update { it.copy(w = 340f, h = 68f, corner = 34f) }; onSaveFinished() },
-                            "Card" to { update { it.copy(w = 460f, h = 180f, corner = 36f) }; onSaveFinished() },
-                            "Barra Fina" to { update { it.copy(w = 400f, h = 16f, corner = 8f) }; onSaveFinished() }
+                            "Quadrado" to { update { it.copy(w = 180f, h = 180f, corner = 32f, scale = 1f) }; onSaveFinished() },
+                            "Pílula" to { update { it.copy(w = 340f, h = 68f, corner = 34f, scale = 1f) }; onSaveFinished() },
+                            "Card" to { update { it.copy(w = 460f, h = 180f, corner = 36f, scale = 1f) }; onSaveFinished() },
+                            "Barra Fina" to { update { it.copy(w = 400f, h = 16f, corner = 8f, scale = 1f) }; onSaveFinished() }
                         )
                     )
                     PrecisionSliderField(
                         label = "Largura",
-                        value = node.w,
+                        value = node.w * node.scale,
                         range = 16f..1080f,
                         suffix = "px",
                         decimals = 0,
                         onValueChangeFinished = onSaveFinished,
                         fxExpression = node.fxSize,
-                        fxHint = "Ex: \$if(bi(charging), 260, 200)\$ ou \$bi(level) * 4\$ (escala largura e altura)",
+                        fxHint = "Largura em px; a altura acompanha mantendo a proporção. Ex: \$if(bi(charging), 260, 200)\$",
                         env = env,
                         globals = globalsMap,
                         projectGlobals = project.globals,
@@ -433,9 +252,9 @@ internal fun ShapeAndFontTab(
                             update { it.copy(fxSize = expr) }
                             onSaveFinished()
                         }
-                    ) { v -> update { it.copy(w = v) } }
-                    PrecisionSliderField("Altura", node.h, 2f..1080f, "px", 0, onSaveFinished) { v -> update { it.copy(h = v) } }
-                    PrecisionSliderField("Cantos", node.corner, 0f..300f, "px", 0, onSaveFinished) { v -> update { it.copy(corner = v) } }
+                    ) { v -> update { it.withScaleFolded().copy(w = v) } }
+                    PrecisionSliderField("Altura", node.h * node.scale, 2f..1080f, "px", 0, onSaveFinished) { v -> update { it.withScaleFolded().copy(h = v) } }
+                    PrecisionSliderField("Cantos", node.corner * node.scale, 0f..300f, "px", 0, onSaveFinished) { v -> update { it.withScaleFolded().copy(corner = v) } }
                 }
             }
             LayerType.STACK -> {

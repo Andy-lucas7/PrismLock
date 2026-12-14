@@ -1170,7 +1170,9 @@ fun StudioScreen(
                                 onSaveFinished = onFlushSave,
                                 onImportFont = onImportFont,
                                 onPickFontFolder = onPickFontFolder,
-                                onRefreshFontFolder = onRefreshFontFolder
+                                onRefreshFontFolder = onRefreshFontFolder,
+                                wallPalette = wallPalette,
+                                onOpenColorTab = { tab = StudioTab.GLASS_COLOR }
                             )
                             StudioTab.GLASS_COLOR -> GlassAndColorTab(
                                 allLayers = project.layers,

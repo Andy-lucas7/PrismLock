@@ -407,7 +407,6 @@ internal fun PositionAndTouchTab(
 
                 QuickPresetRow(
                     items = listOf(
-                        "Resetar Escala" to { update { it.copy(scale = 1f) }; onSaveFinished() },
                         "0°" to { update { it.copy(rotation = 0f) }; onSaveFinished() },
                         "-90°" to { update { it.copy(rotation = -90f) }; onSaveFinished() },
                         "90°" to { update { it.copy(rotation = 90f) }; onSaveFinished() }
@@ -430,7 +429,8 @@ internal fun PositionAndTouchTab(
                         onSaveFinished()
                     }
                 ) { v -> update { it.copy(rotation = v) } }
-                PrecisionSliderField(
+                // Itens com medida própria mudam de tamanho na aba Forma & Fonte; aqui a escala vale só para grupos.
+                if (node.type == LayerType.STACK || node.fxScale.isNotBlank()) PrecisionSliderField(
                     label = "Escala",
                     value = node.scale,
                     range = 0.25f..4f,

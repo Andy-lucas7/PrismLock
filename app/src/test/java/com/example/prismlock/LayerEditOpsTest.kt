@@ -9,6 +9,8 @@ import com.example.prismlock.model.flipped
 import com.example.prismlock.model.matchedSize
 import com.example.prismlock.model.mixedProperties
 import com.example.prismlock.model.withStyleOf
+import com.example.prismlock.model.withScaleFolded
+import com.example.prismlock.model.LayerType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -59,6 +61,17 @@ class LayerEditOpsTest {
         assertEquals(4f, out[1].scale, eps)
     }
 
+    @Test fun foldingScaleMovesItIntoRealSize() {
+        val text = LayerNode(id = "t", type = LayerType.TEXT, size = 300f, scale = 2f)
+        val folded = text.withScaleFolded()
+        assertEquals(600f, folded.size, eps)
+        assertEquals(1f, folded.scale, eps)
+        val pinched = folded.withScaleFolded(1.5f)
+        assertEquals(900f, pinched.size, eps)
+        assertEquals(1080f, folded.withScaleFolded(3f).size, eps)
+        val stack = LayerNode(id = "s", type = LayerType.STACK, scale = 1f).withScaleFolded(2f)
+        assertEquals(2f, stack.scale, eps)
+    }
     @Test fun flipTogglesAndStyleKeepsContent() {
         val a = n("a", 0.1f).copy(text = "A", color = 0xFF112233.toInt(), corner = 3f)
         val b = n("b", 0.9f).copy(text = "B", color = 0xFFFFFFFF.toInt())
