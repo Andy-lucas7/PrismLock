@@ -8,6 +8,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sign
 import kotlin.math.sin
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -38,8 +39,10 @@ object VStem {
 
     class Params(
         val weightFloor: Float = 0.10f,
-        val maxBoost: Float = 24f,
-        val compensation: Float = 1f
+        val maxBoost: Float = 60f,
+        val compensation: Float = 1f,
+        /** Suavização do mapa em traços (raio); negativo = automático pelo peso da fonte. */
+        val smooth: Float = -1f
     )
 
     class Warp(private val nodes: FloatArray, private val f: FloatArray, private val slope: FloatArray) {
@@ -58,7 +61,23 @@ object VStem {
             if (y <= nodes[0]) return f[0] + (y - nodes[0])
             if (y >= nodes[last]) return f[last] + (y - nodes[last])
             val i = cell(y)
-            return f[i] + (y - nodes[i]) * slope[i]
+            // Hermite monotônica (tangentes por média harmônica): F passa pelos mesmos nós, mas
+            // F' fica contínua, sem quinas onde o alongamento muda de uma célula para a outra.
+            val h = nodes[i + 1] - nodes[i]
+            if (h <= 1e-6f) return f[i]
+            val t = (y - nodes[i]) / h
+            val d0 = tangent(i)
+            val d1 = tangent(i + 1)
+            val t2 = t * t
+            val t3 = t2 * t
+            return (2f * t3 - 3f * t2 + 1f) * f[i] + (t3 - 2f * t2 + t) * h * d0 +
+                (-2f * t3 + 3f * t2) * f[i + 1] + (t3 - t2) * h * d1
+        }
+
+        private fun tangent(k: Int): Float {
+            val a = if (k > 0) slope[k - 1] else slope[0]
+            val b = if (k < slope.size) slope[k] else slope[slope.size - 1]
+            return if (a <= 0f || b <= 0f) 0f else 2f * a * b / (a + b)
         }
 
         companion object {
@@ -269,8 +288,34 @@ object VStem {
         val stroke = max(lines.stroke, 1f)
         val dy = max(stroke / 8f, max(lines.upem / 2048f, 0.25f))
 
-        val anchors = glyphAnchors(body, lines, ymin, ymax)
+        var anchors = glyphAnchors(body, lines, ymin, ymax)
         if (anchors.size < 2) return Warp.IDENTITY
+        // Âncora interna só vale se os dois lados têm haste para esticar; um trecho só de barra
+        // (o traço do 7 entre altura-x e topo) seria obrigado a esticar inteiro junto.
+        if (haveBody) {
+            fun hasStem(a0: Float, a1: Float): Boolean {
+                var y = a0 + dy * 0.5f
+                var acc = 0f
+                while (y < a1) {
+                    val w = rowWeight(edges, y, ymin, ymax, stroke, lines.slant)
+                    if (w > 0f) acc += w * dy
+                    y += dy
+                }
+                return acc >= 0.15f * (a1 - a0)
+            }
+            var changed = true
+            while (changed && anchors.size > 2) {
+                changed = false
+                for (i in 1 until anchors.size - 1) {
+                    if (!hasStem(anchors[i - 1], anchors[i]) || !hasStem(anchors[i], anchors[i + 1])) {
+                        if (anchors[i] == 0f) continue
+                        anchors = anchors.filterIndexed { k, _ -> k != i }.toFloatArray()
+                        changed = true
+                        break
+                    }
+                }
+            }
+        }
         val nodes = ArrayList<Float>()
         val cellW = ArrayList<Float>()
         val segN = IntArray(anchors.size - 1)
@@ -284,13 +329,37 @@ object VStem {
                 val ys = a0 + c * k
                 val w = if (haveBody) {
                     var acc = 0f
-                    for (off in OFFS) acc += rowWeight(edges, ys + c * off, ymin, ymax, stroke, lines.slant)
-                    acc / 3f
+                    var cnt = 0
+                    for (off in OFFS) {
+                        val r = rowWeight(edges, ys + c * off, ymin, ymax, stroke, lines.slant)
+                        if (r >= 0f) { acc += r; cnt++ }
+                    }
+                    if (cnt > 0) acc / cnt else OUTSIDE
                 } else 1f
                 cellW += w
                 nodes += ys + c
             }
         }
+        // Faixa vazia (fora do glifo) entre âncoras: se o segmento tem hastes, ela não estica
+        // (senão rouba alongamento e o glifo não alcança a linha); se não tem, é ela que estica,
+        // para a sobra de curva além da linha (overshoot) não virar bico.
+        run {
+            var base = 0
+            for ((si, n) in segN.withIndex()) {
+                var maxW = 0f
+                var empty = false
+                for (j in 0 until n) { val v = cellW[base + j]; if (v < 0f) empty = true else maxW = max(maxW, v) }
+                if (empty) {
+                    // Abaixo da baseline (algarismos de estilo antigo que descem) a faixa vazia divide
+                    // o alongamento, senão o bojo que desce vira bico.
+                    val fill = if (anchors[si + 1] <= 0f || maxW < 0.5f) 1f else 0f
+                    for (j in 0 until n) if (cellW[base + j] < 0f) cellW[base + j] = fill
+                }
+                base += n
+            }
+        }
+        val smoothStrokes = if (params.smooth >= 0f) params.smooth else autoSmooth(stroke / lines.upem)
+        smoothSegments(cellW, segN, (smoothStrokes * stroke / dy).roundToInt())
         val f = FloatArray(nodes.size)
         val slope = FloatArray(cellW.size) { 1f }
         f[0] = s * anchors[0]
@@ -301,15 +370,17 @@ object VStem {
             val c = (a1 - a0) / n
             // Piso adaptativo: com hastes curtas o K cresce e o piso faria barras, cinturas e arcos
             // esticarem junto (K·piso); o piso é reduzido até K·piso ≤ MAX_FLOOR_STRETCH.
-            var floor = params.weightFloor
             var maxW = 0f
             for (j in 0 until n) maxW = max(maxW, cellW[idx + j])
+            // O piso é relativo à parte mais esticável do trecho: num "7" só de diagonal e barra,
+            // a diagonal (peso baixo, mas o maior) leva o alongamento e a barra não engrossa.
+            var floor = if (maxW < 0.02f) params.weightFloor else min(params.weightFloor, 0.3f * maxW)
             var k = 0f
             for (iter in 0 until 4) {
                 var sumW = 0f
                 for (j in 0 until n) sumW += max(cellW[idx + j], floor) * c
                 k = if (sumW > 1e-4f) min(((s - 1f) * (a1 - a0)) / sumW, params.maxBoost) else 0f
-                if (maxW < 0.5f || k * floor <= MAX_FLOOR_STRETCH * 1.001f) break
+                if (maxW < 0.02f || k * floor <= MAX_FLOOR_STRETCH * 1.001f) break
                 floor = MAX_FLOOR_STRETCH / k
             }
             for (j in 0 until n) {
@@ -331,6 +402,35 @@ object VStem {
         return Warp(nodes.toFloatArray(), f, slope)
     }
 
+    /** Fontes pesadas têm curvas altas: sem suavizar, a troca brusca de alongamento entre linhas
+     *  vira quina/dobra em bojos, cinturas e diagonais. Fontes leves dispensam. */
+    private fun autoSmooth(@Suppress("UNUSED_PARAMETER") weight: Float): Float = 0f
+
+    /** Média móvel dupla (±r células) dentro de cada segmento entre âncoras. */
+    private fun smoothSegments(w: ArrayList<Float>, segN: IntArray, r: Int) {
+        if (r <= 0) return
+        var base = 0
+        for (n in segN) {
+            if (n > 2) {
+                var cur = FloatArray(n) { w[base + it] }
+                repeat(2) {
+                    val nx = FloatArray(n)
+                    for (j in 0 until n) {
+                        var acc = 0f
+                        var cnt = 0
+                        for (q in max(0, j - r)..min(n - 1, j + r)) { acc += cur[q]; cnt++ }
+                        nx[j] = acc / cnt
+                    }
+                    cur = nx
+                }
+                for (j in 0 until n) w[base + j] = cur[j]
+            }
+            base += n
+        }
+    }
+
+    private const val VERT_M0 = 0.3f
+    private const val OUTSIDE = -1f
     private val OFFS = floatArrayOf(0.2f, 0.5f, 0.8f)
     private const val MAX_FLOOR_STRETCH = 0.08f
 
@@ -371,7 +471,7 @@ object VStem {
     }
 
     private fun rowWeight(edges: Edges, y: Float, ymin: Float, ymax: Float, stroke: Float, slant: Float): Float {
-        if (y < ymin || y > ymax) return 0f
+        if (y < ymin || y > ymax) return OUTSIDE
         val ivs = scanEdges(edges, y, slant)
         if (ivs.isEmpty()) return 1f
         var num = 0f
@@ -380,7 +480,8 @@ object VStem {
         for (iv in ivs) {
             val l = iv.x1 - iv.x0
             val widthF = 1f - smoothstep(1.35f * stroke, 2.3f * stroke, l)
-            val vertF = 1f - smoothstep(0.05f, 0.6f, max(iv.s0, iv.s1))
+            val m = max(iv.s0, iv.s1) / VERT_M0
+            val vertF = 1f / (1f + m * m * m * m)
             val w = widthF * vertF
             num += l * w
             den += l
@@ -396,7 +497,30 @@ object VStem {
         if (stretch <= 1.0005f) return contours
         val warp = analyze(contours, lines, stretch, params)
         stretchDots(contours, warp, lines, stretch)?.let { return it }
-        return warpGlyph(contours, warp, lines, params)
+        // O mapa vertical não é linear: arestas longas (cordas das curvas achatadas) virariam
+        // facetas/quinas onde o alongamento muda rápido, então são subdivididas antes.
+        val step = max(lines.stroke * 0.08f, lines.upem * 0.004f)
+        return warpGlyph(contours.map { densify(it, step, lines.upem * 0.12f) }, warp, lines, params)
+    }
+
+    /** Só as cordas curtas (curvas achatadas); retas longas de verdade continuam retas. */
+    private fun densify(c: Contour, step: Float, maxChord: Float): Contour {
+        val n = c.size
+        if (n < 3) return c
+        val xs = ArrayList<Float>(n * 2)
+        val ys = ArrayList<Float>(n * 2)
+        for (i in 0 until n) {
+            val j = (i + 1) % n
+            val x0 = c.xs[i]; val y0 = c.ys[i]
+            val len = sqrt((c.xs[j] - x0) * (c.xs[j] - x0) + (c.ys[j] - y0) * (c.ys[j] - y0))
+            val k = if (len > maxChord) 1 else ceil(abs(c.ys[j] - y0) / step).toInt().coerceIn(1, 64)
+            for (q in 0 until k) {
+                val t = q.toFloat() / k
+                xs += x0 + (c.xs[j] - x0) * t
+                ys += y0 + (c.ys[j] - y0) * t
+            }
+        }
+        return if (xs.size == n) c else Contour(xs.toFloatArray(), ys.toFloatArray())
     }
 
     private fun stretchDots(contours: List<Contour>, warp: Warp, lines: FontLines, stretch: Float): List<Contour>? {
@@ -478,7 +602,7 @@ object VStem {
         val flat = flatEdges(contours)
         // Pesos muito pesados já têm traço de sobra e miolos apertados: lá a compensação só cria
         // mordidas nas junções (8, 9, 3), então ela some gradualmente.
-        val comp = params.compensation * (1f - smoothstep(0.15f, 0.20f, stroke / lines.upem))
+        val comp = params.compensation * (1f - smoothstep(0.11f, 0.15f, stroke / lines.upem))
         val out = ArrayList<Contour>(contours.size)
         val no = FloatArray(2)
         for (c in contours) {

@@ -136,7 +136,7 @@ class StemLabTest {
         val levels = (stemlabArg("STEMLAB_LEVELS") ?: "1,1.6,2.2,3").split(',').mapNotNull { it.trim().toFloatOrNull() }
         val text = stemlabArg("STEMLAB_TEXT") ?: "0123456789: 17:43 13:14"
         val capPx = stemlabArg("STEMLAB_PX")?.toFloatOrNull() ?: 70f
-        val params = VStem.Params(compensation = stemlabArg("STEMLAB_COMP")?.toFloatOrNull() ?: 1f)
+        val params = VStem.Params(compensation = stemlabArg("STEMLAB_COMP")?.toFloatOrNull() ?: 1f, smooth = stemlabArg("STEMLAB_SMOOTH")?.toFloatOrNull() ?: -1f)
         // STEMLAB_FONTS: arquivos .ttf/.otf ou pastas separados por ';' (padrão: fontes do app).
         val sources = stemlabArg("STEMLAB_FONTS")?.split(';')?.map { File(it.trim()) }?.filter { it.exists() }
             ?.takeIf { it.isNotEmpty() } ?: listOf(fontDir)
@@ -187,4 +187,5 @@ class StemLabTest {
             ImageIO.write(img, "png", File(outDir, file.nameWithoutExtension + ".png"))
         }
     }
+
 }

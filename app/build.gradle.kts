@@ -33,7 +33,7 @@ android {
     testOptions {
         // Bancada de fontes (tools/stemlab.ps1): repassa -PSTEMLAB_* ao StemLabTest.
         unitTests.all { test ->
-            listOf("STEMLAB_OUT", "STEMLAB_FONTS", "STEMLAB_LEVELS", "STEMLAB_TEXT", "STEMLAB_PX", "STEMLAB_COMP").forEach { k ->
+            listOf("STEMLAB_OUT", "STEMLAB_FONTS", "STEMLAB_LEVELS", "STEMLAB_TEXT", "STEMLAB_PX", "STEMLAB_COMP", "STEMLAB_SMOOTH").forEach { k ->
                 (project.findProperty(k) as String?)?.let { test.systemProperty(k, it) }
             }
         }
