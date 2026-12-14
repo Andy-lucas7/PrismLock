@@ -18,6 +18,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -406,6 +407,7 @@ fun StudioScreen(
     var renamingLayer by remember(project.id) { mutableStateOf<LayerNode?>(null) }
     var formulaLayer by remember(project.id) { mutableStateOf<LayerNode?>(null) }
     var deletedLabel by remember(project.id) { mutableStateOf<String?>(null) }
+    var panelCollapsed by remember(project.id) { mutableStateOf(false) }
     var deletedFocusId by remember(project.id) { mutableStateOf<String?>(null) }
     var pendingReselect by remember(project.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(pendingReselect, project.layers) {
@@ -854,6 +856,26 @@ fun StudioScreen(
                     )
                     .padding(bottom = 8.dp)
             ) {
+                // Alça: toque ou arraste para baixo recolhe o painel e mostra a tela inteira; para cima, abre de novo.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(22.dp)
+                        .clickable(interactionSource = null, indication = null) { panelCollapsed = !panelCollapsed }
+                        .pointerInput(Unit) {
+                            var total = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { total = 0f },
+                                onDragEnd = {
+                                    if (total > 24f) panelCollapsed = true
+                                    if (total < -24f) panelCollapsed = false
+                                }
+                            ) { change, dy -> change.consume(); total += dy }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(Modifier.size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(PrismColors.TrackZinc))
+                }
                 // Barra de Contexto do Projeto (3 pílulas fixas acima das abas do item)
                 Row(
                     modifier = Modifier
@@ -947,6 +969,12 @@ fun StudioScreen(
                     HorizontalDivider(color = PrismColors.GlassBorder)
                 }
 
+                AnimatedVisibility(
+                    visible = !panelCollapsed,
+                    enter = fadeIn(PrismMotion.fastTween()) + androidx.compose.animation.expandVertically(PrismMotion.fastTween()),
+                    exit = fadeOut(PrismMotion.fastTween()) + androidx.compose.animation.shrinkVertically(PrismMotion.fastTween())
+                ) {
+                    Column {
                 PrimaryScrollableTabRow(
                     selectedTabIndex = tab.ordinal,
                     containerColor = Color.Transparent,
@@ -1208,12 +1236,15 @@ fun StudioScreen(
                                 onSelectLayer = onSelectLayer,
                                 onCommit = onCommitProject,
                                 update = updateTargets,
-                                onSaveFinished = onFlushSave
+                                onSaveFinished = onFlushSave,
+                                boxOf = { canvasProbe.normBoxes()[it] }
                             )
                         }
                         }
                         }
                         }
+                    }
+                }
                     }
                 }
             }

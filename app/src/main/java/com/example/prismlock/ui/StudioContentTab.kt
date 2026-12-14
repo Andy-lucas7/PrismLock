@@ -270,7 +270,7 @@ internal fun ContentTab(
                 StudioSection(
                     title = "Assistente de Fórmulas (KWGT)",
                     summary = "Toque para inserir",
-                    initiallyExpanded = true
+                    initiallyExpanded = false
                 ) {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),

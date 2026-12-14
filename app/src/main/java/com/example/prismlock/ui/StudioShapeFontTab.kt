@@ -254,23 +254,15 @@ internal fun ShapeAndFontTab(
                 }
             }
             LayerType.STACK -> {
-                StudioSection(title = "Pilha, Espaçamento & Alinhamento", summary = "${dirLabel(node.dir)} · ${alignLabel(node.align)}", initiallyExpanded = true) {
+                StudioSection(title = "Grupo", summary = "${dirLabel(node.dir)} · ${alignLabel(node.align)}", initiallyExpanded = true) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Dir.entries.forEach { d ->
                             val sel = node.dir == d
                             FilterChip(selected = sel, onClick = { update { it.copy(dir = d) }; onSaveFinished() }, label = { Text(dirLabel(d), fontSize = 11.sp) }, colors = prismFilterChipColors(), border = prismFilterChipBorder(sel))
                         }
                     }
-                    QuickPresetRow(
-                        items = listOf(
-                            "Justo 0px" to { update { it.copy(spacing = 0f) }; onSaveFinished() },
-                            "Compacto 8px" to { update { it.copy(spacing = 8f) }; onSaveFinished() },
-                            "Médio 16px" to { update { it.copy(spacing = 16f) }; onSaveFinished() },
-                            "Aberto 32px" to { update { it.copy(spacing = 32f) }; onSaveFinished() }
-                        )
-                    )
                     PrecisionSliderField("Espaçamento", node.spacing, -60f..160f, "px", 0, onSaveFinished) { v -> update { it.copy(spacing = v) } }
-                    Text("Alinhamento", fontSize = 11.sp, color = PrismColors.MutedZinc)
+                    Text("Alinhar itens", fontSize = 11.sp, color = PrismColors.MutedZinc)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Align.entries.forEach { a ->
                             val sel = node.align == a

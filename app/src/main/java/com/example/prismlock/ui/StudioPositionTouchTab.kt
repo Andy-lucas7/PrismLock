@@ -193,16 +193,24 @@ internal fun PositionAndTouchTab(
     onSelectLayer: (String?) -> Unit,
     onCommit: (Project) -> Unit,
     update: ((LayerNode) -> LayerNode) -> Unit,
-    onSaveFinished: () -> Unit
+    onSaveFinished: () -> Unit,
+    boxOf: (String) -> com.example.prismlock.model.NormBox? = { null }
 ) {
     var showVisibilityFxDialog by remember(node?.id) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (node != null) {
             val parentStack = remember(node.id, project.layers) { project.layers.parentOf(node.id) }
+            // X/Y mostram o centro visível do item; ao editar, a âncora vira centro sem o item pular.
+            val box = boxOf(node.id)
+            val cx = box?.cx ?: node.x
+            val cy = box?.cy ?: node.y
+            val centeredAt: (LayerNode, Float, Float) -> LayerNode = { n, nx, ny ->
+                n.copy(anchor = Anchor.CENTER, x = nx.coerceIn(0f, 1f), y = ny.coerceIn(0f, 1f))
+            }
             StudioSection(
-                title = "Posição, Âncora & Transformação",
-                summary = if (parentStack != null) "Pilha \"${parentStack.name}\"" else "${(node.x * 100).roundToInt()}%, ${(node.y * 100).roundToInt()}% · ${anchorLabel(node.anchor)}",
+                title = "Posição & Rotação",
+                summary = if (parentStack != null) "Pilha \"${parentStack.name}\"" else "${(cx * 100).roundToInt()}%, ${(cy * 100).roundToInt()}%",
                 initiallyExpanded = true
             ) {
                 if (parentStack != null) {
@@ -296,7 +304,7 @@ internal fun PositionAndTouchTab(
                     )
                     PrecisionSliderField(
                         label = "Posição X",
-                        value = node.x * 100f,
+                        value = cx * 100f,
                         range = 0f..100f,
                         suffix = "%",
                         decimals = 1,
@@ -310,10 +318,10 @@ internal fun PositionAndTouchTab(
                             update { it.copy(fxOffsetX = expr) }
                             onSaveFinished()
                         }
-                    ) { v -> update { it.copy(x = v / 100f) } }
+                    ) { v -> update { centeredAt(it, v / 100f, cy) } }
                     PrecisionSliderField(
                         label = "Posição Y",
-                        value = node.y * 100f,
+                        value = cy * 100f,
                         range = 0f..100f,
                         suffix = "%",
                         decimals = 1,
@@ -327,7 +335,7 @@ internal fun PositionAndTouchTab(
                             update { it.copy(fxOffsetY = expr) }
                             onSaveFinished()
                         }
-                    ) { v -> update { it.copy(y = v / 100f) } }
+                    ) { v -> update { centeredAt(it, cx, v / 100f) } }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Mover 1px", modifier = Modifier.width(88.dp), fontSize = 11.sp, color = PrismColors.MutedZinc)
                         listOf(
@@ -342,18 +350,11 @@ internal fun PositionAndTouchTab(
                                     .clip(RoundedCornerShape(10.dp))
                                     .border(1.dp, PrismColors.GlassBorder, RoundedCornerShape(10.dp))
                                     .clickable {
-                                        update { it.copy(x = (it.x + d.first).coerceIn(0f, 1f), y = (it.y + d.second).coerceIn(0f, 1f)) }
+                                        update { centeredAt(it, cx + d.first, cy + d.second) }
                                         onSaveFinished()
                                     },
                                 contentAlignment = Alignment.Center
                             ) { Text(arrow, fontSize = 14.sp, color = PrismColors.PureWhite) }
-                        }
-                    }
-                    Text("Âncora da Camada", fontSize = 12.sp, color = PrismColors.MutedZinc)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Anchor.entries.forEach { a ->
-                            val sel = node.anchor == a
-                            FilterChip(selected = sel, onClick = { update { it.copy(anchor = a) }; onSaveFinished() }, label = { Text(anchorLabel(a), fontSize = 10.sp) }, colors = prismFilterChipColors(), border = prismFilterChipBorder(sel))
                         }
                     }
                 }

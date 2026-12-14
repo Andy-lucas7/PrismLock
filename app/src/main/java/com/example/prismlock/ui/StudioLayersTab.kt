@@ -585,7 +585,6 @@ internal fun LayersTab(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
-                                row.z?.let { z -> LayerBadge("Z $z") }
                                 if (isFrontOfSubject) LayerBadge("À frente do 3D")
                             }
                             Text(layerSubtitle(node, env, globalsMap), color = PrismColors.MutedZinc, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
