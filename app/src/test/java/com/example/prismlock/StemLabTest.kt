@@ -167,7 +167,7 @@ class StemLabTest {
                 g.color = Color(245, 245, 245)
                 text.forEachIndexed { i, c ->
                     if (c != ' ') {
-                        val cs = VStem.stretchGlyph(contours(f.font, c), f.lines, s, params)
+                        val cs = VStem.stretchGlyph(contours(f.font, c), f.lines, s, params, c)
                         val p = Path2D.Float(Path2D.WIND_NON_ZERO)
                         for (ct in cs) {
                             for (j in 0 until ct.size) {
