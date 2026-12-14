@@ -202,16 +202,21 @@ object VStem {
         return sgn
     }
 
-    private fun isRigid(c: Contour, all: List<Contour>, stroke: Float, outerSign: Float): Boolean {
+    private fun isRigid(c: Contour, all: List<Contour>, stroke: Float, outerSign: Float, capH: Float): Boolean {
         val area = signedArea(c)
         if ((if (area < 0f) -1f else 1f) != outerSign) return false
         val b = bbox(c)
         val w = b[2] - b[0]
         val h = b[3] - b[1]
+        // Ponto/pontuação fica bem abaixo da altura do corpo; um "1" pesado e largo não.
+        if (h > 0.45f * capH) return false
         if (w <= stroke * 2.1f && h <= stroke * 2.1f) return true
         val aspect = max(w, h) / max(min(w, h), 1e-3f)
         val fill = abs(area) / max(w * h, 1e-3f)
         if (aspect > 1.5f || fill < 0.62f) return false
+        // Disco/quadrado de verdade é convexo; "2", "3", "5" de peso pesado (sem miolo) também
+        // ficam compactos e cheios, mas têm reentrâncias e precisam esticar.
+        if (abs(area) < 0.93f * hullArea(c)) return false
         return all.none { o ->
             if (o === c) false else {
                 val ob = bbox(o)
@@ -220,11 +225,42 @@ object VStem {
         }
     }
 
+    private fun capHeight(lines: FontLines): Float {
+        var m = 0f
+        for (y in lines.lines) m = max(m, y)
+        return if (m > 0f) m else lines.upem * 0.7f
+    }
+
+    /** Área do fecho convexo (cadeia monotônica). */
+    private fun hullArea(c: Contour): Float {
+        val idx = (0 until c.size).sortedWith(compareBy<Int>({ c.xs[it] }, { c.ys[it] }))
+        if (idx.size < 3) return 0f
+        fun cross(o: Int, a: Int, b: Int) = (c.xs[a] - c.xs[o]) * (c.ys[b] - c.ys[o]) - (c.ys[a] - c.ys[o]) * (c.xs[b] - c.xs[o])
+        val h = IntArray(2 * idx.size)
+        var k = 0
+        for (i in idx) {
+            while (k >= 2 && cross(h[k - 2], h[k - 1], i) <= 0f) k--
+            h[k++] = i
+        }
+        val lower = k + 1
+        for (j in idx.size - 2 downTo 0) {
+            val i = idx[j]
+            while (k >= lower && cross(h[k - 2], h[k - 1], i) <= 0f) k--
+            h[k++] = i
+        }
+        var a = 0f
+        for (q in 0 until k - 1) {
+            val i = h[q]; val j = h[q + 1]
+            a += c.xs[i] * c.ys[j] - c.xs[j] * c.ys[i]
+        }
+        return abs(a) * 0.5f
+    }
+
     fun analyze(contours: List<Contour>, lines: FontLines, stretch: Float, params: Params): Warp {
         val s = max(stretch, 1f)
         if (s <= 1.0005f || contours.isEmpty() || lines.lines.size < 2) return Warp.IDENTITY
         val os = outerSign(contours)
-        val body = contours.filter { !isRigid(it, contours, lines.stroke, os) }
+        val body = contours.filter { !isRigid(it, contours, lines.stroke, os, capHeight(lines)) }
         val edges = buildEdges(body)
         var ymin = Float.MAX_VALUE
         var ymax = -Float.MAX_VALUE
@@ -366,7 +402,7 @@ object VStem {
     private fun stretchDots(contours: List<Contour>, warp: Warp, lines: FontLines, stretch: Float): List<Contour>? {
         if (contours.size < 2) return null
         val os = outerSign(contours)
-        if (!contours.all { isRigid(it, contours, lines.stroke, os) }) return null
+        if (!contours.all { isRigid(it, contours, lines.stroke, os, capHeight(lines)) }) return null
         val centers = contours.map { c -> c.ys.sum() / c.size }
         val mid = centers.sum() / centers.size
         val gap = 1f + (stretch - 1f) * 0.35f
@@ -440,12 +476,15 @@ object VStem {
         val inkLeft = os > 0f
         val stroke = lines.stroke
         val flat = flatEdges(contours)
+        // Pesos muito pesados já têm traço de sobra e miolos apertados: lá a compensação só cria
+        // mordidas nas junções (8, 9, 3), então ela some gradualmente.
+        val comp = params.compensation * (1f - smoothstep(0.15f, 0.20f, stroke / lines.upem))
         val out = ArrayList<Contour>(contours.size)
         val no = FloatArray(2)
         for (c in contours) {
             val n = c.size
             if (n < 3) continue
-            if (isRigid(c, contours, stroke, os)) {
+            if (isRigid(c, contours, stroke, os, capHeight(lines))) {
                 val yc = c.ys.sum() / n
                 val d = warp.map(yc) - yc
                 out += Contour(c.xs.copyOf(), FloatArray(n) { c.ys[it] + d })
@@ -460,7 +499,7 @@ object VStem {
                 val j = (i + 1) % n
                 val ax = c.xs[i]; val ay = c.ys[i]; val bx = c.xs[j]; val by = c.ys[j]
                 outNormal(wx[i], wy[i], wx[j], wy[j], inkLeft, nrm, 2 * i)
-                if (params.compensation <= 0f) continue
+                if (comp <= 0f) continue
                 outNormal(ax, ay, bx, by, inkLeft, no, 0)
                 val mx = 0.5f * (ax + bx)
                 val my = 0.5f * (ay + by)
@@ -504,7 +543,7 @@ object VStem {
                 val pqx = qx; val pqy = warp.map(qy)
                 val tNew = abs((pox - pqx) * nrm[2 * i] + (poy - pqy) * nrm[2 * i + 1])
                 val share = if (partnerLocked) 1f else 0.5f
-                shift[i] = (share * (tNew - t) * params.compensation * thin).coerceIn(0f, max(share * (tNew - 0.35f * t), 0f))
+                shift[i] = (share * (tNew - t) * comp * thin).coerceIn(0f, max(share * (tNew - 0.35f * t), 0f))
             }
             smoothShifts(wx, wy, shift, internal, stroke)
             val px = FloatArray(n)
@@ -523,13 +562,18 @@ object VStem {
                         dx = -n1x * a; dy = -n1y * a
                     } else if (!internal[e0] && !internal[e1]) {
                         val det = n1x * n2y - n1y * n2x
+                        var miter = false
                         if (abs(det) > 0.35f) {
                             dx = (-a * n2y + b * n1y) / det
                             dy = (-b * n1x + a * n2x) / det
                             val lim = 1.8f * max(a, b) + 1e-3f
                             val l = sqrt(dx * dx + dy * dy)
                             if (l > lim) { dx = dx * lim / l; dy = dy * lim / l }
-                        } else {
+                            // Em canto côncavo com deslocamentos desiguais a interseção escorrega
+                            // para dentro da tinta e morde o contorno: usa a bissetriz.
+                            miter = -(dx * n1x + dy * n1y) >= -1e-3f && -(dx * n2x + dy * n2y) >= -1e-3f
+                        }
+                        if (!miter) {
                             val sx = n1x + n2x
                             val sy = n1y + n2y
                             val sl = max(sqrt(sx * sx + sy * sy), 1e-4f)
