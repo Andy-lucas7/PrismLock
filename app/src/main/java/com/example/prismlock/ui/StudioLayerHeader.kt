@@ -34,8 +34,6 @@ import androidx.compose.ui.unit.sp
 import com.example.prismlock.model.LayerNode
 import com.example.prismlock.model.LayerType
 
-private val DangerRed = Color(0xFFFF6B6B)
-
 /**
  * Cabeçalho fixo do item selecionado: nome (toque renomeia) e as ações de uso diário sempre à vista.
  * Com vários itens selecionados, as ações valem para todos.
@@ -91,22 +89,20 @@ internal fun SelectedLayerHeader(
         if (node.type != LayerType.DEPTH) {
             HeaderAction(MIcons.Rounded.ContentCopy, "Duplicar", onClick = onDuplicate)
         }
-        HeaderAction(MIcons.Rounded.DeleteOutline, "Excluir", tint = DangerRed, onClick = onDelete)
+        HeaderAction(MIcons.Rounded.DeleteOutline, "Excluir", onClick = onDelete)
     }
 }
 
 @Composable
-private fun HeaderAction(icon: ImageVector, description: String, tint: Color = PrismColors.PureWhite, onClick: () -> Unit) {
+private fun HeaderAction(icon: ImageVector, description: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(32.dp)
             .clip(CircleShape)
-            .background(Color(0x16FFFFFF))
-            .border(1.dp, if (tint == PrismColors.PureWhite) PrismColors.GlassBorder else tint.copy(alpha = 0.55f), CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, description, tint = tint, modifier = Modifier.size(17.dp))
+        Icon(icon, description, tint = PrismColors.MutedZinc, modifier = Modifier.size(18.dp))
     }
 }
 

@@ -406,9 +406,18 @@ fun StudioScreen(
     var renamingLayer by remember(project.id) { mutableStateOf<LayerNode?>(null) }
     var formulaLayer by remember(project.id) { mutableStateOf<LayerNode?>(null) }
     var deletedLabel by remember(project.id) { mutableStateOf<String?>(null) }
+    var deletedFocusId by remember(project.id) { mutableStateOf<String?>(null) }
+    var pendingReselect by remember(project.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(pendingReselect, project.layers) {
+        val id = pendingReselect ?: return@LaunchedEffect
+        if (project.layers.find(id) != null) {
+            pendingReselect = null
+            onSelectLayer(id)
+        }
+    }
     LaunchedEffect(deletedLabel) {
         if (deletedLabel != null) {
-            kotlinx.coroutines.delay(4000)
+            kotlinx.coroutines.delay(6000)
             deletedLabel = null
         }
     }
@@ -497,6 +506,7 @@ fun StudioScreen(
             ItemAction.REPLACE_IMAGE -> onPickLayerImage()
             ItemAction.DELETE -> {
                 deletedLabel = if (top.size > 1) "${top.size} itens excluídos" else "\"${sel.name}\" excluído"
+                deletedFocusId = sel.id
                 commitLayers(p.layers.removeAll(top))
                 multiMode = false
                 selectSingle(null)
@@ -918,6 +928,7 @@ fun StudioScreen(
                     DeletedUndoBar(label = deleted) {
                         deletedLabel = null
                         onUndo()
+                        pendingReselect = deletedFocusId
                     }
                     HorizontalDivider(color = PrismColors.GlassBorder)
                 } else if (activeContextPanel == null && selected != null) {
