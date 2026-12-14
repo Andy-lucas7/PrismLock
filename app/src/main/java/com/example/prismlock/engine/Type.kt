@@ -36,7 +36,11 @@ object FontManager {
         BundledFontSpec("res:playfair_display", "Playfair Display", R.font.playfair_display, "playfair_display.ttf"),
         BundledFontSpec("res:jetbrains_mono", "JetBrains Mono", R.font.jetbrains_mono, "jetbrains_mono.ttf"),
         BundledFontSpec("res:syne", "Syne", R.font.syne, "syne.ttf"),
-        BundledFontSpec("res:plus_jakarta_sans", "Plus Jakarta Sans", R.font.plus_jakarta_sans, "plus_jakarta_sans.ttf")
+        BundledFontSpec("res:plus_jakarta_sans", "Plus Jakarta Sans", R.font.plus_jakarta_sans, "plus_jakarta_sans.ttf"),
+        BundledFontSpec("res:roboto_flex", "Roboto Flex", R.font.roboto_flex, "roboto_flex.ttf"),
+        BundledFontSpec("res:oswald", "Oswald", R.font.oswald, "oswald.ttf"),
+        BundledFontSpec("res:barlow_condensed_thin", "Barlow Condensed Thin", R.font.barlow_condensed_thin, "barlow_condensed_thin.ttf"),
+        BundledFontSpec("res:saira_condensed_light", "Saira Condensed Light", R.font.saira_condensed_light, "saira_condensed_light.ttf")
     )
 
     val systemFamilies = listOf("sans-serif", "sans-serif-light", "sans-serif-condensed", "sans-serif-medium", "serif", "monospace", "cursive", "casual", "serif-monospace")
