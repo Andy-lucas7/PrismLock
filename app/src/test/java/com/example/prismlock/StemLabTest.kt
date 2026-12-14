@@ -135,7 +135,8 @@ class StemLabTest {
         outDir.mkdirs()
         val levels = (stemlabArg("STEMLAB_LEVELS") ?: "1,1.6,2.2,3").split(',').mapNotNull { it.trim().toFloatOrNull() }
         val text = stemlabArg("STEMLAB_TEXT") ?: "0123456789: 17:43 13:14"
-        val capPx = 70f
+        val capPx = stemlabArg("STEMLAB_PX")?.toFloatOrNull() ?: 70f
+        val params = VStem.Params(compensation = stemlabArg("STEMLAB_COMP")?.toFloatOrNull() ?: 1f)
         // STEMLAB_FONTS: arquivos .ttf/.otf ou pastas separados por ';' (padrão: fontes do app).
         val sources = stemlabArg("STEMLAB_FONTS")?.split(';')?.map { File(it.trim()) }?.filter { it.exists() }
             ?.takeIf { it.isNotEmpty() } ?: listOf(fontDir)
@@ -166,7 +167,7 @@ class StemLabTest {
                 g.color = Color(245, 245, 245)
                 text.forEachIndexed { i, c ->
                     if (c != ' ') {
-                        val cs = VStem.stretchGlyph(contours(f.font, c), f.lines, s)
+                        val cs = VStem.stretchGlyph(contours(f.font, c), f.lines, s, params)
                         val p = Path2D.Float(Path2D.WIND_NON_ZERO)
                         for (ct in cs) {
                             for (j in 0 until ct.size) {

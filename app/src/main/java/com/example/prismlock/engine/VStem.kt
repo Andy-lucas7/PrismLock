@@ -248,7 +248,7 @@ object VStem {
                 val ys = a0 + c * k
                 val w = if (haveBody) {
                     var acc = 0f
-                    for (off in OFFS) acc += rowWeight(edges, ys + c * off, ymin, ymax, stroke, lines.slant, params)
+                    for (off in OFFS) acc += rowWeight(edges, ys + c * off, ymin, ymax, stroke, lines.slant)
                     acc / 3f
                 } else 1f
                 cellW += w
@@ -263,11 +263,21 @@ object VStem {
             val a0 = anchors[si]; val a1 = anchors[si + 1]
             val n = segN[si]
             val c = (a1 - a0) / n
-            var sumW = 0f
-            for (j in 0 until n) sumW += cellW[idx + j] * c
-            val k = if (sumW > 1e-4f) min(((s - 1f) * (a1 - a0)) / sumW, params.maxBoost) else 0f
+            // Piso adaptativo: com hastes curtas o K cresce e o piso faria barras, cinturas e arcos
+            // esticarem junto (K·piso); o piso é reduzido até K·piso ≤ MAX_FLOOR_STRETCH.
+            var floor = params.weightFloor
+            var maxW = 0f
+            for (j in 0 until n) maxW = max(maxW, cellW[idx + j])
+            var k = 0f
+            for (iter in 0 until 4) {
+                var sumW = 0f
+                for (j in 0 until n) sumW += max(cellW[idx + j], floor) * c
+                k = if (sumW > 1e-4f) min(((s - 1f) * (a1 - a0)) / sumW, params.maxBoost) else 0f
+                if (maxW < 0.5f || k * floor <= MAX_FLOOR_STRETCH * 1.001f) break
+                floor = MAX_FLOOR_STRETCH / k
+            }
             for (j in 0 until n) {
-                val sl = 1f + k * cellW[idx + j]
+                val sl = 1f + k * max(cellW[idx + j], floor)
                 slope[idx + j] = sl
                 f[idx + j + 1] = f[idx + j] + sl * c
             }
@@ -286,6 +296,7 @@ object VStem {
     }
 
     private val OFFS = floatArrayOf(0.2f, 0.5f, 0.8f)
+    private const val MAX_FLOOR_STRETCH = 0.08f
 
     /** Linhas que o glifo toca: baseline, as fora da faixa vertical dele e as internas onde algum
      *  contorno tem extremo vertical. Uma linha que só atravessa o glifo partiria o mapa. */
@@ -304,7 +315,7 @@ object VStem {
                 var b = (i + 1) % n
                 while (b != i && abs(c.ys[b] - y) < 1e-3f) b = (b + 1) % n
                 val ya = c.ys[a]; val yb = c.ys[b]
-                if ((ya < y && yb < y) || (ya > y && yb > y)) extremes += y
+                if (((ya < y && yb < y) || (ya > y && yb > y)) && isFlatExtreme(c, i, lines.stroke * 0.3f)) extremes += y
             }
         }
         return lines.lines.filter { l ->
@@ -312,7 +323,18 @@ object VStem {
         }.toFloatArray()
     }
 
-    private fun rowWeight(edges: Edges, y: Float, ymin: Float, ymax: Float, stroke: Float, slant: Float, params: Params): Float {
+    /** Extremo com tangente quase horizontal (ombro do "n", topo de um arco), não uma ponta
+     *  aguda (bico da bandeira do "1"), que por acaso cairia na altura-x. */
+    private fun isFlatExtreme(c: Contour, i: Int, reach: Float): Boolean {
+        val d = FloatArray(2)
+        for (fwd in booleanArrayOf(true, false)) {
+            walkDir(c.xs, c.ys, i, fwd, reach, d)
+            if (abs(d[1]) > 0.45f) return false
+        }
+        return true
+    }
+
+    private fun rowWeight(edges: Edges, y: Float, ymin: Float, ymax: Float, stroke: Float, slant: Float): Float {
         if (y < ymin || y > ymax) return 1f
         val ivs = scanEdges(edges, y, slant)
         if (ivs.isEmpty()) return 1f
@@ -322,14 +344,14 @@ object VStem {
         for (iv in ivs) {
             val l = iv.x1 - iv.x0
             val widthF = 1f - smoothstep(1.35f * stroke, 2.3f * stroke, l)
-            val vertF = 1f - 0.7f * smoothstep(0.05f, 0.6f, max(iv.s0, iv.s1))
+            val vertF = 1f - 0.85f * smoothstep(0.05f, 0.6f, max(iv.s0, iv.s1))
             val w = widthF * vertF
             num += l * w
             den += l
             least = min(least, w)
         }
         val avg = num / max(den, 1e-6f)
-        return max(0.8f * least + 0.2f * avg, params.weightFloor)
+        return 0.8f * least + 0.2f * avg
     }
 
     // ───────────────────────── Aplicação ─────────────────────────
