@@ -20,20 +20,24 @@ import kotlin.math.abs
 /**
  * Validação do alongamento por haste ([VStem]) na JVM com as fontes do app.
  *
- * Bancada visual: com `STEMLAB_OUT=<pasta>` no ambiente, `testDebugUnitTest --tests '*StemLabTest*'`
- * grava `<fonte>.png` com "0123456789: 17:43 13:14" nos níveis 1.0 / 1.6 / 2.2 / 3.0
- * (opcional `STEMLAB_LEVELS=1,2.4`).
+ * Bancada visual: `tools\stemlab.ps1 [fontes...]` (ou `STEMLAB_OUT=<pasta>` +
+ * `testDebugUnitTest --tests '*StemLabTest*'`) grava `<fonte>.png` com "0123456789: 17:43 13:14"
+ * nos níveis 1.0 / 1.6 / 2.2 / 3.0. Opcionais: `STEMLAB_FONTS`, `STEMLAB_LEVELS`, `STEMLAB_TEXT`.
  */
 class StemLabTest {
 
     private val fontDir = File("src/main/res/font")
+
+    private fun stemlabArg(k: String): String? = System.getProperty(k) ?: System.getenv(k)
     private val em = 1000f
     private val frc = FontRenderContext(null, true, true)
 
     private class Loaded(val font: Font, val lines: VStem.FontLines)
 
-    private fun load(name: String): Loaded {
-        val font = Font.createFont(Font.TRUETYPE_FONT, File(fontDir, name)).deriveFont(em)
+    private fun load(name: String): Loaded = load(File(fontDir, name))
+
+    private fun load(file: File): Loaded {
+        val font = Font.createFont(Font.TRUETYPE_FONT, file).deriveFont(em)
         fun box(c: Char) = font.createGlyphVector(frc, c.toString()).outline.bounds2D
         val tops = "xzHE17dlk".filter { font.canDisplay(it) }.map { (-box(it).minY).toFloat() }
         val bottoms = "pqg".filter { font.canDisplay(it) }.map { (-box(it).maxY).toFloat() }
@@ -127,13 +131,19 @@ class StemLabTest {
 
     @Test
     fun renderGridWhenRequested() {
-        val outDir = System.getenv("STEMLAB_OUT")?.takeIf { it.isNotBlank() }?.let(::File) ?: return
+        val outDir = stemlabArg("STEMLAB_OUT")?.takeIf { it.isNotBlank() }?.let(::File) ?: return
         outDir.mkdirs()
-        val levels = (System.getenv("STEMLAB_LEVELS") ?: "1,1.6,2.2,3").split(',').mapNotNull { it.trim().toFloatOrNull() }
-        val text = System.getenv("STEMLAB_TEXT") ?: "0123456789: 17:43 13:14"
+        val levels = (stemlabArg("STEMLAB_LEVELS") ?: "1,1.6,2.2,3").split(',').mapNotNull { it.trim().toFloatOrNull() }
+        val text = stemlabArg("STEMLAB_TEXT") ?: "0123456789: 17:43 13:14"
         val capPx = 70f
-        fontDir.listFiles { f -> f.name.endsWith(".ttf") }!!.sortedBy { it.name }.forEach { file ->
-            val f = load(file.name)
+        // STEMLAB_FONTS: arquivos .ttf/.otf ou pastas separados por ';' (padrão: fontes do app).
+        val sources = stemlabArg("STEMLAB_FONTS")?.split(';')?.map { File(it.trim()) }?.filter { it.exists() }
+            ?.takeIf { it.isNotEmpty() } ?: listOf(fontDir)
+        val files = sources.flatMap { src ->
+            if (src.isDirectory) src.listFiles()!!.toList() else listOf(src)
+        }.filter { it.isFile && (it.name.endsWith(".ttf", true) || it.name.endsWith(".otf", true)) }.sortedBy { it.name }
+        files.forEach { file ->
+            val f = runCatching { load(file) }.getOrNull() ?: return@forEach
             val (_, top8) = yRange(contours(f.font, '8'))
             val k = capPx / top8
             val pad = 24f
