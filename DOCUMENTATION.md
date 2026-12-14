@@ -21,7 +21,7 @@ Guia prático e referência completa de interface, ferramentas, motor gráfico, 
    - [5.1 Aba 1 — `Camadas`](#51-aba-1--camadas)
    - [5.2 Aba 2 — `Conteúdo`](#52-aba-2--conteúdo)
    - [5.3 Aba 3 — `Forma & Fonte`](#53-aba-3--forma--fonte)
-   - [5.4 Aba 4 — `Vidro & Cor`](#54-aba-4--vidro--cor)
+   - [5.4 Aba 4 — `Aparência`](#54-aba-4--aparência)
    - [5.5 Aba 5 — `Posição & Toque`](#55-aba-5--posição--toque)
 6. [Botão Calculadora (`ƒx`) nos Controles](#6-botão-calculadora-fx-nos-controles)
 7. [Referência da Linguagem de Fórmulas do PrismLock](#7-referência-da-linguagem-de-fórmulas-do-prismlock)
@@ -254,7 +254,7 @@ Adapta-se ao tipo da camada:
 - **Para `STACK`:**
   - Direção, presets de Espaçamento, slider Espaçamento e Alinhamento dos filhos dentro da pilha.
 
-### 5.4 Aba 4 — `Vidro & Cor`
+### 5.4 Aba 4 — `Aparência`
 
 No topo da aba há chips para alternar rapidamente entre camadas pintáveis sem precisar voltar à aba Camadas.
 
@@ -309,8 +309,8 @@ O botão **`ƒx`** aparece diretamente ao lado dos controles principais do Estú
 | :--- | :--- | :--- | :--- |
 | **Ativo / Ícone Dinâmico** | Conteúdo | `fxAsset` | Apelido de ativo salvo (`"chuva"`, `"sol"`) ou nome de ícone nativo (`"sun"`, `"bolt"`). |
 | **Tamanho / Largura** | Forma & Fonte | `fxSize` | Número em `px` (`8..600` para texto; `8..2000` para largura com altura proporcional). |
-| **Cor Principal / Tint** | Vidro & Cor | `fxColor` | Código hexadecimal `#RRGGBB` ou `#AARRGGBB` (ou via `ce()` / `$gv(cor)$`). |
-| **Opacidade** | Vidro & Cor | `fxOpacity` | Percentual `0..100` multiplicado pela opacidade base da camada. |
+| **Cor Principal / Tint** | Aparência | `fxColor` | Código hexadecimal `#RRGGBB` ou `#AARRGGBB` (ou via `ce()` / `$gv(cor)$`). |
+| **Opacidade** | Aparência | `fxOpacity` | Percentual `0..100` multiplicado pela opacidade base da camada. |
 | **Posição X / Posição Y** | Posição & Toque | `fxOffsetX` / `fxOffsetY` | Deslocamento relativo em `px` (`-` esquerda/cima, `+` direita/baixo). |
 | **Rotação** | Posição & Toque | `fxRotation` | Ângulo adicional em graus somado à rotação base. |
 | **Escala** | Posição & Toque | `fxScale` | Fator multiplicador (`0.05..8.0`). |
@@ -518,7 +518,7 @@ Chaves utilizáveis no campo `icon` ou retornadas por fórmulas `$if(...)$` em `
 4. Na aba **Camadas**, confira se existe a camada **Sujeito 3D** (`Profundidade 3D`) **abaixo** da lista depois do relógio (na árvore de cima para baixo, camadas *abaixo* são desenhadas *na frente*). Se precisar, use `↑` / `↓`.
 5. Selecione a camada de **Hora** (`Texto/Código`).
 6. Vá para **Forma & Fonte**, aumente o **Tamanho** (ex.: `280px`) e ajuste a **Elasticidade** (ex.: `1.8x`).
-7. Vá para **Vidro & Cor** → selecione **`Cristal Óptico`** e toque no preset **`Cristal Limpo`** (ajuste `Refração` e `Chanfro` a gosto).
+7. Vá para **Aparência** → selecione **`Cristal Óptico`** e toque no preset **`Cristal Limpo`** (ajuste `Refração` e `Chanfro` a gosto).
 8. Arraste o relógio no canvas até que parte da base das letras fique sutilmente atrás do sujeito recortado.
 
 ### Tutorial 2 — Trocando SVGs ou PNGs pelo Clima (`$if(...)$` + Ativos Nomeados)
@@ -529,7 +529,7 @@ Chaves utilizáveis no campo `icon` ou retornadas por fórmulas `$if(...)$` em `
 4. Ainda em **Conteúdo**, toque no botão **`ƒx`** da linha **`Ativo / Ícone Dinâmico (fxAsset)`**.
 5. Digite a fórmula usando os atalhos:
    `$if(wi(code) >= 51, "chuva", ai(isday) = 1, "sol", "lua")$`
-6. Toque em **Confirmar**. Sempre que chover na cidade configurada em **Clima & Automação** (ou anoitecer), o ativo troca sozinho — e se for uma `Imagem / Ativo`, você ainda pode ir em **Vidro & Cor** e escolher **Cristal Óptico** para aplicar refração seguindo a silhueta alfa do PNG!
+6. Toque em **Confirmar**. Sempre que chover na cidade configurada em **Clima & Automação** (ou anoitecer), o ativo troca sozinho — e se for uma `Imagem / Ativo`, você ainda pode ir em **Aparência** e escolher **Cristal Óptico** para aplicar refração seguindo a silhueta alfa do PNG!
 
 ### Tutorial 3 — Painel Interativo por Toque com Globais (`$gv$`)
 

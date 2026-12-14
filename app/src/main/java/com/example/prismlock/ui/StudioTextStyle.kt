@@ -18,11 +18,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons as MIcons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.FilterChip
@@ -39,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,21 +45,15 @@ import androidx.compose.ui.window.Dialog
 import com.example.prismlock.data.Env
 import com.example.prismlock.engine.FontManager
 import com.example.prismlock.model.Align
-import com.example.prismlock.model.Fill
 import com.example.prismlock.model.LayerNode
 import com.example.prismlock.model.Project
 import com.example.prismlock.model.TEXT_SIZE_RANGE
 import com.example.prismlock.model.withScaleFolded
 import kotlin.math.roundToInt
 
-private val BaseSwatches = listOf(
-    0xFFFFFFFF.toInt(), 0xFF111111.toInt(), 0xFFF4B6C2.toInt(), 0xFF9AD0EC.toInt(),
-    0xFFB9A7F2.toInt(), 0xFFC5E1A5.toInt(), 0xFFFFD180.toInt(), 0xFFFF8A80.toInt()
-)
-
 /**
  * Estilo do texto no formato "Fonte e Cor": carrossel de fontes com prévia, um tamanho real só,
- * espessura, elasticidade, alinhamento e cor rápida. O ajuste fino fica recolhido.
+ * espessura, elasticidade e alinhamento. O ajuste fino fica recolhido.
  */
 @Composable
 internal fun TextStyleEditor(
@@ -71,14 +62,12 @@ internal fun TextStyleEditor(
     env: Env,
     globalsMap: Map<String, String>,
     fonts: List<String>,
-    wallPalette: List<Int>,
     hasFontFolder: Boolean,
     update: ((LayerNode) -> LayerNode) -> Unit,
     onSaveFinished: () -> Unit,
     onImportFont: () -> Unit,
     onPickFontFolder: () -> Unit,
-    onRefreshFontFolder: (Boolean) -> Unit,
-    onOpenColorTab: () -> Unit
+    onRefreshFontFolder: (Boolean) -> Unit
 ) {
     var showAllFonts by remember { mutableStateOf(false) }
 
@@ -157,38 +146,6 @@ internal fun TextStyleEditor(
             }
         }
 
-        if (node.fill != Fill.GLASS && node.fill != Fill.CRYSTAL) {
-            LabelRow("Cor", "Vidro e mais ›", onOpenColorTab)
-            val swatches = remember(wallPalette) { (BaseSwatches + wallPalette).distinct().take(12) }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(swatches, key = { it }) { c ->
-                    val sel = node.color == c && node.fxColor.isBlank()
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .border(if (sel) 2.dp else 1.dp, if (sel) PrismColors.PureWhite else PrismColors.GlassBorder, CircleShape)
-                            .padding(if (sel) 4.dp else 0.dp)
-                            .clip(CircleShape)
-                            .background(Color(c))
-                            .clickable {
-                                update { it.copy(color = c, fxColor = "") }
-                                onSaveFinished()
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (sel) {
-                            Icon(
-                                MIcons.Rounded.Check,
-                                null,
-                                tint = if (Color(c).luminance() > 0.5f) PrismColors.PureBlack else PrismColors.PureWhite,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
 
         StudioSection(title = "Ajuste fino", summary = "Traço, kerning, entrelinha", initiallyExpanded = false) {
             PrecisionSliderField("Comp. Traço", node.strokeCompensation, 0f..1.2f, "x", 2, onSaveFinished) { v -> update { it.copy(strokeCompensation = v) } }

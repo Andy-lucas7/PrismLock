@@ -39,7 +39,7 @@ O **PrismLock** é um estúdio completo de **Live Wallpaper (KLWP)** e **Widgets
 - **Hero Page, Hub Spotlight + Pacotes Portáteis `.prism` / `.widget.prism`**  
   - **Abertura Holográfica & Processo Isolado `:wallpaper`**: tela de boas-vindas AGSL com transição radial e serviço de papel de parede/widget isolado para liberação imediata de memória nativa e despertar instantâneo (`RGB_565`).
   - **Carrossel Spotlight**: alternância suave *fade + blur* entre **Telas (Lock)** e **Widgets (KWGT)** com gestos verticais (`↑ Editar · ↓ Aplicar`).
-  - **Estúdio em 5 Abas + 3 Pílulas de Contexto**: pílulas globais no topo (`Fundo & 3D` / `Formato & Fundo`, `Globais ($gv)`, `Clima & Automação`) e **5 abas** dedicadas ao item selecionado (*Camadas*, *Conteúdo*, *Forma & Fonte*, *Vidro & Cor*, *Posição & Toque*).
+  - **Estúdio em 5 Abas + 3 Pílulas de Contexto**: pílulas globais no topo (`Fundo & 3D` / `Formato & Fundo`, `Globais ($gv)`, `Clima & Automação`) e **5 abas** dedicadas ao item selecionado (*Camadas*, *Conteúdo*, *Forma & Fonte*, *Aparência*, *Posição & Toque*).
   - **Exportação & Importação Diferenciada**: empacote temas (`.prism`) e widgets (`.widget.prism`) com `theme.json`/`widget.json`, `bundle.json`, globais, ações de toque, ativos nomeados, mídias e fontes (compatível também com `.zip` e pastas SAF).
 
 - **Modelos Prontos por Estilo (sem marcas)**  

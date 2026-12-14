@@ -191,9 +191,7 @@ internal fun ShapeAndFontTab(
     onSaveFinished: () -> Unit,
     onImportFont: () -> Unit,
     onPickFontFolder: () -> Unit,
-    onRefreshFontFolder: (Boolean) -> Unit,
-    wallPalette: List<Int> = emptyList(),
-    onOpenColorTab: () -> Unit = {}
+    onRefreshFontFolder: (Boolean) -> Unit
 ) {
     if (node == null) {
         Text("Selecione uma camada", color = PrismColors.MutedZinc, fontSize = 12.sp)
@@ -207,14 +205,12 @@ internal fun ShapeAndFontTab(
                 env = env,
                 globalsMap = globalsMap,
                 fonts = importedFonts,
-                wallPalette = wallPalette,
                 hasFontFolder = hasFontFolder,
                 update = update,
                 onSaveFinished = onSaveFinished,
                 onImportFont = onImportFont,
                 onPickFontFolder = onPickFontFolder,
-                onRefreshFontFolder = onRefreshFontFolder,
-                onOpenColorTab = onOpenColorTab
+                onRefreshFontFolder = onRefreshFontFolder
             )
             LayerType.SHAPE, LayerType.ICON, LayerType.SVG, LayerType.IMAGE -> {
                 if (node.type == LayerType.SHAPE) {

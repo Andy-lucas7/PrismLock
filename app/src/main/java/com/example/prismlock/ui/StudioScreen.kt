@@ -207,7 +207,7 @@ private enum class StudioTab(val label: String) {
     LAYERS("Camadas"),
     CONTENT("Conteúdo"),
     SHAPE_FONT("Forma & Fonte"),
-    GLASS_COLOR("Vidro & Cor"),
+    GLASS_COLOR("Aparência"),
     POSITION_TOUCH("Posição & Toque")
 }
 
@@ -1181,9 +1181,7 @@ fun StudioScreen(
                                 onSaveFinished = onFlushSave,
                                 onImportFont = onImportFont,
                                 onPickFontFolder = onPickFontFolder,
-                                onRefreshFontFolder = onRefreshFontFolder,
-                                wallPalette = wallPalette,
-                                onOpenColorTab = { tab = StudioTab.GLASS_COLOR }
+                                onRefreshFontFolder = onRefreshFontFolder
                             )
                             StudioTab.GLASS_COLOR -> GlassAndColorTab(
                                 allLayers = project.layers,
