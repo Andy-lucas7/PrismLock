@@ -45,7 +45,8 @@ internal fun SelectedLayerHeader(
     onRename: () -> Unit,
     onToggleHidden: () -> Unit,
     onDuplicate: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    moreActions: @Composable () -> Unit = {}
 ) {
     val multi = multiCount > 1
     Row(
@@ -90,6 +91,7 @@ internal fun SelectedLayerHeader(
             HeaderAction(MIcons.Rounded.ContentCopy, "Duplicar", onClick = onDuplicate)
         }
         HeaderAction(MIcons.Rounded.DeleteOutline, "Excluir", onClick = onDelete)
+        moreActions()
     }
 }
 

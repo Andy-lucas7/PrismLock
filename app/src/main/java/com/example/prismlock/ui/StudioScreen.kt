@@ -748,18 +748,6 @@ fun StudioScreen(
                             )
                         }
                     }
-                    if (selected != null) {
-                        ItemActionsButton(
-                            selected = selected,
-                            multiCount = multiIds.size,
-                            hasParent = project.layers.parentOf(selected.id) != null,
-                            isRoot = project.layers.isRoot(selected.id),
-                            canPaste = layerClipboard.isNotEmpty(),
-                            canPasteStyle = styleClipboard != null,
-                            onAction = { runItemAction(it) }
-                        )
-                    }
-
                     IconButton(
                         onClick = { fullView = true },
                         modifier = Modifier
@@ -942,7 +930,19 @@ fun StudioScreen(
                             commitLayers(project.layers.mapAll(ids) { it.copy(hidden = hide) })
                         },
                         onDuplicate = { runItemAction(ItemAction.DUPLICATE) },
-                        onDelete = { runItemAction(ItemAction.DELETE) }
+                        onDelete = { runItemAction(ItemAction.DELETE) },
+                        moreActions = {
+                            ItemActionsButton(
+                                selected = selected,
+                                multiCount = multiIds.size,
+                                hasParent = project.layers.parentOf(selected.id) != null,
+                                isRoot = project.layers.isRoot(selected.id),
+                                canPaste = layerClipboard.isNotEmpty(),
+                                canPasteStyle = styleClipboard != null,
+                                onAction = { runItemAction(it) },
+                                inHeader = true
+                            )
+                        }
                     )
                     HorizontalDivider(color = PrismColors.GlassBorder)
                 }
@@ -1080,7 +1080,7 @@ fun StudioScreen(
                         val reducedTabMotion = remember(ctx) { PrismMotion.isPowerSaveOrReducedMotion(ctx) }
                         Column(Modifier.fillMaxSize()) {
                         val selIds = if (multiIds.size > 1) multiIds else setOfNotNull(selectedId)
-                        if (tab != StudioTab.LAYERS && selIds.isNotEmpty()) {
+                        if (tab == StudioTab.POSITION_TOUCH && selIds.isNotEmpty()) {
                             val selNodes = remember(selIds, project.layers) { selIds.mapNotNull { project.layers.find(it) } }
                             val mixed = remember(selNodes) { mixedProperties(selNodes) }
                             ArrangeToolbar(
@@ -1184,14 +1184,12 @@ fun StudioScreen(
                                 onRefreshFontFolder = onRefreshFontFolder
                             )
                             StudioTab.GLASS_COLOR -> GlassAndColorTab(
-                                allLayers = project.layers,
                                 project = project,
                                 env = effectiveEnv,
                                 globalsMap = globalsMap,
                                 colorGlobals = project.globals.filter { it.type == GlobalType.COLOR },
                                 node = selected,
                                 wallPalette = wallPalette,
-                                onSelect = { onSelectLayer(it) },
                                 update = updateTargets,
                                 onSaveFinished = onFlushSave,
                                 onBlurDragStateChange = onBlurDragStateChange

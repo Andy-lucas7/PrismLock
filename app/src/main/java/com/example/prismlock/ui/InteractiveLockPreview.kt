@@ -115,10 +115,13 @@ private fun hitTestLayer(
     layers: List<LayerNode>,
     x: Float,
     y: Float,
-    minTouchPx: Float
+    minTouchPx: Float,
+    preferId: String? = null
 ): HitBox? {
     val pt = floatArrayOf(x, y)
-    for (box in hits.asReversed()) {
+    // O item já selecionado ganha o toque mesmo se outro estiver por cima: arrastar move o que está editando.
+    val ordered = hits.asReversed().let { all -> all.filter { it.id == preferId } + all.filter { it.id != preferId } }
+    for (box in ordered) {
         val node = layers.find(box.id) ?: continue
         // Travado continua selecionável (só não arrasta: o gesto usa lockedDragId = null).
         if (node.type == LayerType.DEPTH) continue
@@ -208,7 +211,6 @@ fun InteractiveLockPreview(
         }
     }
     val hitBoxes = probe.hits
-    var selectedHitRect by remember(project.id) { mutableStateOf<RectF?>(null) }
     var snapGuideX by remember(project.id) { mutableStateOf<SmartSnap.Guide?>(null) }
     var snapGuideY by remember(project.id) { mutableStateOf<SmartSnap.Guide?>(null) }
     var dragLeft by remember(project.id) { mutableFloatStateOf(0f) }
@@ -224,11 +226,9 @@ fun InteractiveLockPreview(
     val currentOnSelectLayer by rememberUpdatedState(onSelectLayer)
     val currentOnFlushSave by rememberUpdatedState(onFlushSave)
     val currentOnTriggerLayerTouch by rememberUpdatedState(onTriggerLayerTouch)
-    var isDraggingStretch by remember(project.id) { mutableStateOf(false) }
-    val currentDraggingStretch by rememberUpdatedState(isDraggingStretch)
     var isCanvasGestureActive by remember(project.id) { mutableStateOf(false) }
     val currentOnDragStateChange by rememberUpdatedState(onDragStateChange)
-    val isEditorDragging = isCanvasGestureActive || isDraggingStretch
+    val isEditorDragging = isCanvasGestureActive
     LaunchedEffect(isEditorDragging) { currentOnDragStateChange(isEditorDragging) }
     DisposableEffect(Unit) {
         onDispose { currentOnDragStateChange(false) }
@@ -313,7 +313,7 @@ fun InteractiveLockPreview(
             Triple(
                 PreparedPreview(currentProject, currentBg, currentDepth, currentEnv, currentBlurRefreshTick),
                 canvasSize,
-                currentActiveDragId != null || currentDraggingStretch || renderer.interactiveBlur
+                currentActiveDragId != null || renderer.interactiveBlur
             )
         }.filter { !it.third }.debounce(160).conflate().collect { (frame, sz, _) ->
             val needsLensOrBlur = frame.project.layers.flatten().any { (n, _) ->
@@ -362,7 +362,8 @@ fun InteractiveLockPreview(
                             currentProject.layers,
                             startPos.x / sxScale,
                             startPos.y / syScale,
-                            minTouchPx / sxScale
+                            minTouchPx / sxScale,
+                            preferId = currentSelectedId
                         )
                         val rootId = picked?.id?.let { pid ->
                             generateSequence(pid) { cur -> currentProject.layers.parentOf(cur)?.id }.last()
@@ -699,9 +700,6 @@ fun InteractiveLockPreview(
             val mappedRect = selBox?.rect?.let { r ->
                 RectF(r.left * sxScale, r.top * syScale, r.right * sxScale, r.bottom * syScale)
             }
-            if (selectedHitRect != mappedRect) {
-                selectedHitRect = mappedRect
-            }
             mappedRect?.let { r ->
                 drawRect(
                     color = PrismColors.PureWhite,
@@ -709,44 +707,6 @@ fun InteractiveLockPreview(
                     size = Size(r.width() + 12f, r.height() + 12f),
                     style = Stroke(width = 2.5f)
                 )
-            }
-        }
-
-        val hasSelectedHitRect by remember { derivedStateOf { selectedHitRect != null } }
-        if (selected != null && selected.type == LayerType.TEXT && !selected.locked && hasSelectedHitRect) {
-            val stretchLayerId = selected.id
-            Box(
-                modifier = Modifier
-                    .offset {
-                        val rect = selectedHitRect ?: return@offset IntOffset.Zero
-                        IntOffset(
-                            rect.centerX().roundToInt() - 38.dp.roundToPx(),
-                            (rect.bottom + 14f).roundToInt() - 12.dp.roundToPx()
-                        )
-                    }
-                    .size(width = 76.dp, height = 24.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(PrismColors.PureWhite)
-                    .pointerInput(stretchLayerId) {
-                        try {
-                            detectDragGestures(
-                                onDragStart = { isDraggingStretch = true },
-                                onDragEnd = { isDraggingStretch = false; currentOnFlushSave() },
-                                onDragCancel = { isDraggingStretch = false; currentOnFlushSave() }
-                            ) { change, dragAmount ->
-                                change.consume()
-                                currentOnUpdateLayer(stretchLayerId) { it.copy(stretch = (it.stretch + dragAmount.y / 140f).coerceIn(1f, 3f)) }
-                            }
-                        } finally {
-                            if (isDraggingStretch) {
-                                isDraggingStretch = false
-                                currentOnFlushSave()
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text("${"%.2f".format(selected.stretch)}x", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Black)
             }
         }
     }

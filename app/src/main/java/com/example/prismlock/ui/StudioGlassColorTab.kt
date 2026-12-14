@@ -180,28 +180,17 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun GlassAndColorTab(
-    allLayers: List<LayerNode>,
     project: Project,
     env: Env,
     globalsMap: Map<String, String>,
     colorGlobals: List<GlobalVar> = emptyList(),
     node: LayerNode?,
     wallPalette: List<Int>,
-    onSelect: (String) -> Unit,
     update: ((LayerNode) -> LayerNode) -> Unit,
     onSaveFinished: () -> Unit,
     onBlurDragStateChange: (Boolean) -> Unit = {}
 ) {
-    val paintable = remember(allLayers) { allLayers.flatten().map { it.first }.filter { it.type != LayerType.DEPTH } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (paintable.isNotEmpty()) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                paintable.forEach { item ->
-                    val sel = item.id == node?.id
-                    FilterChip(selected = sel, onClick = { onSelect(item.id) }, label = { Text(item.name, fontSize = 11.sp) }, colors = prismFilterChipColors(), border = prismFilterChipBorder(sel))
-                }
-            }
-        }
         if (node == null) {
             Text("Selecione uma camada", color = PrismColors.MutedZinc, fontSize = 12.sp)
             return@Column

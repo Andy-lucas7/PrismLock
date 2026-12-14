@@ -294,51 +294,60 @@ internal fun PositionAndTouchTab(
                             "Rodapé" to { update { it.copy(x = 0.5f, y = 0.84f, anchor = Anchor.BOTTOM_CENTER) }; onSaveFinished() }
                         )
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.weight(1f)) {
-                            PrecisionSliderField(
-                                label = "Posição X",
-                                value = node.x * 100f,
-                                range = 0f..100f,
-                                suffix = "%",
-                                decimals = 1,
-                                onValueChangeFinished = onSaveFinished,
-                                fxExpression = node.fxOffsetX,
-                                fxHint = "Deslocamento X em px. Ex: \$if(gv(aberto) = 1, 0, -140)\$",
-                                env = env,
-                                globals = globalsMap,
-                                projectGlobals = project.globals,
-                                onFxChange = { expr ->
-                                    update { it.copy(fxOffsetX = expr) }
-                                    onSaveFinished()
-                                }
-                            ) { v -> update { it.copy(x = v / 100f) } }
+                    PrecisionSliderField(
+                        label = "Posição X",
+                        value = node.x * 100f,
+                        range = 0f..100f,
+                        suffix = "%",
+                        decimals = 1,
+                        onValueChangeFinished = onSaveFinished,
+                        fxExpression = node.fxOffsetX,
+                        fxHint = "Deslocamento X em px. Ex: \$if(gv(aberto) = 1, 0, -140)\$",
+                        env = env,
+                        globals = globalsMap,
+                        projectGlobals = project.globals,
+                        onFxChange = { expr ->
+                            update { it.copy(fxOffsetX = expr) }
+                            onSaveFinished()
                         }
-                        OutlinedButton(onClick = { update { it.copy(x = (it.x - 1f / 1080f).coerceIn(0f, 1f)) }; onSaveFinished() }, contentPadding = PaddingValues(horizontal = 6.dp), modifier = Modifier.height(28.dp)) { Text("-1px", fontSize = 10.sp, color = PrismColors.PureWhite) }
-                        OutlinedButton(onClick = { update { it.copy(x = (it.x + 1f / 1080f).coerceIn(0f, 1f)) }; onSaveFinished() }, contentPadding = PaddingValues(horizontal = 6.dp), modifier = Modifier.height(28.dp)) { Text("+1px", fontSize = 10.sp, color = PrismColors.PureWhite) }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.weight(1f)) {
-                            PrecisionSliderField(
-                                label = "Posição Y",
-                                value = node.y * 100f,
-                                range = 0f..100f,
-                                suffix = "%",
-                                decimals = 1,
-                                onValueChangeFinished = onSaveFinished,
-                                fxExpression = node.fxOffsetY,
-                                fxHint = "Deslocamento Y em px. Ex: \$if(gv(menu) = 1, 0, 80)\$",
-                                env = env,
-                                globals = globalsMap,
-                                projectGlobals = project.globals,
-                                onFxChange = { expr ->
-                                    update { it.copy(fxOffsetY = expr) }
-                                    onSaveFinished()
-                                }
-                            ) { v -> update { it.copy(y = v / 100f) } }
+                    ) { v -> update { it.copy(x = v / 100f) } }
+                    PrecisionSliderField(
+                        label = "Posição Y",
+                        value = node.y * 100f,
+                        range = 0f..100f,
+                        suffix = "%",
+                        decimals = 1,
+                        onValueChangeFinished = onSaveFinished,
+                        fxExpression = node.fxOffsetY,
+                        fxHint = "Deslocamento Y em px. Ex: \$if(gv(menu) = 1, 0, 80)\$",
+                        env = env,
+                        globals = globalsMap,
+                        projectGlobals = project.globals,
+                        onFxChange = { expr ->
+                            update { it.copy(fxOffsetY = expr) }
+                            onSaveFinished()
                         }
-                        OutlinedButton(onClick = { update { it.copy(y = (it.y - 1f / 2400f).coerceIn(0f, 1f)) }; onSaveFinished() }, contentPadding = PaddingValues(horizontal = 6.dp), modifier = Modifier.height(28.dp)) { Text("-1px", fontSize = 10.sp, color = PrismColors.PureWhite) }
-                        OutlinedButton(onClick = { update { it.copy(y = (it.y + 1f / 2400f).coerceIn(0f, 1f)) }; onSaveFinished() }, contentPadding = PaddingValues(horizontal = 6.dp), modifier = Modifier.height(28.dp)) { Text("+1px", fontSize = 10.sp, color = PrismColors.PureWhite) }
+                    ) { v -> update { it.copy(y = v / 100f) } }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Mover 1px", modifier = Modifier.width(88.dp), fontSize = 11.sp, color = PrismColors.MutedZinc)
+                        listOf(
+                            "←" to (-1f / 1080f to 0f),
+                            "→" to (1f / 1080f to 0f),
+                            "↑" to (0f to -1f / 2400f),
+                            "↓" to (0f to 1f / 2400f)
+                        ).forEach { (arrow, d) ->
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(1.dp, PrismColors.GlassBorder, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        update { it.copy(x = (it.x + d.first).coerceIn(0f, 1f), y = (it.y + d.second).coerceIn(0f, 1f)) }
+                                        onSaveFinished()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) { Text(arrow, fontSize = 14.sp, color = PrismColors.PureWhite) }
+                        }
                     }
                     Text("Âncora da Camada", fontSize = 12.sp, color = PrismColors.MutedZinc)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

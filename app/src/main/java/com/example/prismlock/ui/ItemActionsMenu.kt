@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.SubdirectoryArrowLeft
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -62,12 +63,22 @@ internal fun ItemActionsButton(
     isRoot: Boolean,
     canPaste: Boolean,
     canPasteStyle: Boolean,
-    onAction: (ItemAction) -> Unit
+    onAction: (ItemAction) -> Unit,
+    inHeader: Boolean = false
 ) {
     var open by remember { mutableStateOf(false) }
     val many = multiCount > 1
     Box {
-        IconButton(
+        if (inHeader) {
+            IconButton(onClick = { open = true }, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    if (selected.locked) MIcons.Rounded.Lock else MIcons.Rounded.MoreHoriz,
+                    contentDescription = "Mais ações do item",
+                    tint = if (selected.locked) PrismColors.PureWhite else PrismColors.MutedZinc,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        } else IconButton(
             onClick = { open = true },
             modifier = Modifier
                 .size(40.dp)
