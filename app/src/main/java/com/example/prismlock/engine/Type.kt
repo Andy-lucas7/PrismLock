@@ -606,7 +606,7 @@ object StemStretch {
             paint.getTextPath(s, 0, s.length, 0f, 0f, path)
         } else {
             val lines = fontLines(node, paint)
-            val out = VStem.stretchGlyph(contoursOf(paint, s), lines, stretchY, VStem.Params(compensation = comp))
+            val out = VStem.stretchGlyph(contoursOf(paint, s), lines, stretchY, VStem.Params(compensation = comp), s.singleOrNull() ?: ' ')
             for (c in out) {
                 for (i in 0 until c.size) {
                     if (i == 0) path.moveTo(c.xs[i], -c.ys[i]) else path.lineTo(c.xs[i], -c.ys[i])

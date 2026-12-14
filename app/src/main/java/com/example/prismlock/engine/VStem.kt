@@ -275,7 +275,7 @@ object VStem {
         return abs(a) * 0.5f
     }
 
-    fun analyze(contours: List<Contour>, lines: FontLines, stretch: Float, params: Params): Warp {
+    fun analyze(contours: List<Contour>, lines: FontLines, stretch: Float, params: Params, glyph: Char = ' '): Warp {
         val s = max(stretch, 1f)
         if (s <= 1.0005f || contours.isEmpty() || lines.lines.size < 2) return Warp.IDENTITY
         val os = outerSign(contours)
@@ -289,6 +289,7 @@ object VStem {
         val dy = max(stroke / 8f, max(lines.upem / 2048f, 0.25f))
 
         var anchors = glyphAnchors(body, lines, ymin, ymax)
+        var split: Float? = null
         if (anchors.size < 2) return Warp.IDENTITY
         // Âncora interna só vale se os dois lados têm haste para esticar; um trecho só de barra
         // (o traço do 7 entre altura-x e topo) seria obrigado a esticar inteiro junto.
@@ -320,12 +321,49 @@ object VStem {
             // do glifo faz cada metade crescer na mesma proporção, como as duas voltas do 8.
             val h = ymax - ymin
             val mid = (ymin + ymax) * 0.5f
-            if (h > lines.upem * 0.3f && anchors.none { abs(it - mid) < h * 0.2f }) {
+            // Algarismos de estilo antigo (descem da baseline) têm outra estrutura: ficam com o equilíbrio simples.
+            split = if (ymin < -lines.upem * 0.04f) null else structuralSplit(glyph, body, os, ymin, ymax, stroke)?.takeIf { y ->
+                y > ymin + h * 0.15f && y < ymax - h * 0.15f && anchors.none { abs(it - y) < stroke * 0.5f }
+            }
+            if (split == null && h > lines.upem * 0.3f && anchors.none { abs(it - mid) < h * 0.2f }) {
                 val i = anchors.indexOfFirst { it > mid }
                 if (i > 0 && hasStem(anchors[i - 1], mid) && hasStem(mid, anchors[i])) {
                     anchors = (anchors.toList() + mid).sorted().toFloatArray()
                 }
             }
+        }
+        // Alvo de cada âncora: proporcional (s·y), exceto a divisão estrutural do algarismo, que vai
+        // para a mesma proporção que tem no desenho da fonte, sem comprimir lado nenhum.
+        split?.let { y -> anchors = (anchors.toList() + y).sorted().toFloatArray() }
+        val tgt = FloatArray(anchors.size) { s * anchors[it] }
+        split?.let { y ->
+            val i = anchors.indexOfFirst { it == y }
+            val lo = anchors[i - 1]; val hi = anchors[i + 1]
+            val g = 1f
+            // Cada lado só recebe o que as hastes dele aguentam: perna curta e curva (9 pesado) ou
+            // braço do 6 não podem levar metade da altura, senão a curva vira bolha/V.
+            fun content(a: Float, b: Float): Float {
+                var acc = 0f
+                var yy = a + dy * 0.5f
+                while (yy < b) {
+                    val w = rowWeight(edges, yy, ymin, ymax, stroke, lines.slant)
+                    if (w > 0f) acc += w * dy
+                    yy += dy
+                }
+                return acc
+            }
+            val cap = SPLIT_CAP * (s - 1f)
+            val cLo = content(lo, y)
+            val cHi = content(y, hi)
+            val loMax = s * lo + (y - lo) + cLo * cap
+            val hiMin = s * hi - (hi - y) - cHi * cap
+            // Alvo: a proporção que a própria fonte desenhou (Bebas, Inter e Outfit dividem bojo/perna
+            // em alturas diferentes); a âncora só impede que um lado roube o alongamento do outro.
+            val want = s * y
+            // Sem folga para os dois: a parte frágil (perna curva do 9, braço do 6) leva o máximo que
+            // aguenta e o resto vai para a parte com paredes retas.
+            val t = if (hiMin <= loMax) want.coerceIn(hiMin, loMax) else if (cLo < cHi) loMax else hiMin
+            tgt[i] = t.coerceIn(s * lo + (y - lo) * g, s * hi - (hi - y) * g)
         }
         val nodes = ArrayList<Float>()
         val cellW = ArrayList<Float>()
@@ -375,7 +413,7 @@ object VStem {
         smoothSegments(cellW, segN, (smoothStrokes * stroke / dy).roundToInt())
         val f = FloatArray(nodes.size)
         val slope = FloatArray(cellW.size) { 1f }
-        f[0] = s * anchors[0]
+        f[0] = tgt[0]
         var idx = 0
         for (si in 0 until anchors.size - 1) {
             val a0 = anchors[si]; val a1 = anchors[si + 1]
@@ -392,7 +430,7 @@ object VStem {
             for (iter in 0 until 4) {
                 var sumW = 0f
                 for (j in 0 until n) sumW += max(cellW[idx + j], floor) * c
-                k = if (sumW > 1e-4f) min(((s - 1f) * (a1 - a0)) / sumW, params.maxBoost) else 0f
+                k = if (sumW > 1e-4f) min(((tgt[si + 1] - tgt[si]) - (a1 - a0)) / sumW, params.maxBoost) else 0f
                 if (maxW < 0.02f || k * floor <= MAX_FLOOR_STRETCH * 1.001f) break
                 floor = MAX_FLOOR_STRETCH / k
             }
@@ -401,7 +439,7 @@ object VStem {
                 slope[idx + j] = sl
                 f[idx + j + 1] = f[idx + j] + sl * c
             }
-            val want = s * a1
+            val want = tgt[si + 1]
             val got = f[idx + n]
             if (abs(want - got) > 1e-3f) {
                 val fix = (want - f[idx]) / max(got - f[idx], 1e-6f)
@@ -444,8 +482,74 @@ object VStem {
 
     private const val VERT_M0 = 0.3f
     private const val OUTSIDE = -1f
+    private const val SPLIT_CAP = 5f
     private val OFFS = floatArrayOf(0.2f, 0.5f, 0.8f)
     private const val MAX_FLOOR_STRETCH = 0.08f
+
+    /**
+     * Onde o algarismo muda de parte, na vertical: meio da barra do 4, borda do miolo do 6/9,
+     * topo do bojo do 5 e fim do gancho do 2. null para os demais (0, 1, 3, 7, 8 e letras).
+     */
+    private fun structuralSplit(ch: Char, body: List<Contour>, os: Float, ymin: Float, ymax: Float, stroke: Float): Float? {
+        val h = ymax - ymin
+        val steps = 240
+        val dy = h / steps
+        var xmin = Float.MAX_VALUE
+        var xmax = -Float.MAX_VALUE
+        for (c in body) for (x in c.xs) { xmin = min(xmin, x); xmax = max(xmax, x) }
+        val xc = (xmin + xmax) * 0.5f
+        fun row(k: Int) = scanIntervals(body, ymin + dy * k)
+        when (ch) {
+            '6', '9' -> {
+                val hole = body.filter { (if (signedArea(it) < 0f) -1f else 1f) != os }.maxByOrNull { abs(signedArea(it)) } ?: return null
+                val b = bbox(hole)
+                // Abaixo/acima da casca do bojo inteira: a curva de baixo do bojo não pode ficar no trecho
+                // que mais estica, senão vira um V.
+                return if ((b[1] + b[3]) * 0.5f > (ymin + ymax) * 0.5f) b[1] - stroke * 1.05f else b[3] + stroke * 1.05f
+            }
+            '4' -> {
+                var best = 0f
+                val longest = FloatArray(steps + 1)
+                for (k in (steps * 0.08f).toInt()..(steps * 0.65f).toInt()) {
+                    longest[k] = row(k).maxOfOrNull { it.x1 - it.x0 } ?: 0f
+                    best = max(best, longest[k])
+                }
+                if (best <= 0f) return null
+                var acc = 0f
+                var n = 0
+                for (k in (steps * 0.08f).toInt()..(steps * 0.65f).toInt()) if (longest[k] >= best * 0.92f) { acc += ymin + dy * k; n++ }
+                return if (n > 0) acc / n else null
+            }
+            '5' -> {
+                var state = 0
+                for (k in steps - 1 downTo 1) {
+                    val r = row(k).maxOfOrNull { it.x1 } ?: continue
+                    when (state) {
+                        0 -> if (r < xc) state = 1
+                        1 -> if (r > xc) return ymin + dy * k + stroke * 0.25f
+                    }
+                }
+                return null
+            }
+            '2' -> {
+                // Começo da diagonal: abaixo do ponto mais largo do gancho, onde a borda direita já
+                // recuou quase um traço.
+                var kMax = -1
+                var xrMax = -Float.MAX_VALUE
+                for (k in (steps * 0.35f).toInt() until steps) {
+                    val r = row(k).maxOfOrNull { it.x1 } ?: continue
+                    if (r > xrMax) { xrMax = r; kMax = k }
+                }
+                if (kMax < 0) return null
+                for (k in kMax downTo 1) {
+                    val r = row(k).maxOfOrNull { it.x1 } ?: continue
+                    if (r < xrMax - stroke * 0.75f) return ymin + dy * k
+                }
+                return null
+            }
+        }
+        return null
+    }
 
     /** Linhas que o glifo toca: baseline, as fora da faixa vertical dele e as internas onde algum
      *  contorno tem extremo vertical. Uma linha que só atravessa o glifo partiria o mapa. */
@@ -506,9 +610,9 @@ object VStem {
 
     // ───────────────────────── Aplicação ─────────────────────────
 
-    fun stretchGlyph(contours: List<Contour>, lines: FontLines, stretch: Float, params: Params = Params()): List<Contour> {
+    fun stretchGlyph(contours: List<Contour>, lines: FontLines, stretch: Float, params: Params = Params(), glyph: Char = ' '): List<Contour> {
         if (stretch <= 1.0005f) return contours
-        val warp = analyze(contours, lines, stretch, params)
+        val warp = analyze(contours, lines, stretch, params, glyph)
         stretchDots(contours, warp, lines, stretch)?.let { return it }
         // O mapa vertical não é linear: arestas longas (cordas das curvas achatadas) virariam
         // facetas/quinas onde o alongamento muda rápido, então são subdivididas antes.
