@@ -371,7 +371,7 @@ object VStem {
     }
 
     private fun rowWeight(edges: Edges, y: Float, ymin: Float, ymax: Float, stroke: Float, slant: Float): Float {
-        if (y < ymin || y > ymax) return 1f
+        if (y < ymin || y > ymax) return 0f
         val ivs = scanEdges(edges, y, slant)
         if (ivs.isEmpty()) return 1f
         var num = 0f
@@ -380,7 +380,7 @@ object VStem {
         for (iv in ivs) {
             val l = iv.x1 - iv.x0
             val widthF = 1f - smoothstep(1.35f * stroke, 2.3f * stroke, l)
-            val vertF = 1f - 0.85f * smoothstep(0.05f, 0.6f, max(iv.s0, iv.s1))
+            val vertF = 1f - smoothstep(0.05f, 0.6f, max(iv.s0, iv.s1))
             val w = widthF * vertF
             num += l * w
             den += l
