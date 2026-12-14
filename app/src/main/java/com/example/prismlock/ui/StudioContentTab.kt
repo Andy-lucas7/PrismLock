@@ -213,33 +213,11 @@ internal fun ContentTab(
         }
     }
 
-    var showNameDialog by remember(node.id) { mutableStateOf(false) }
     var showFormulaDialog by remember(node.id) { mutableStateOf(false) }
     var showValueDialog by remember(node.id) { mutableStateOf(false) }
     var showIconFormulaDialog by remember(node.id) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FocusedFieldTrigger(
-            label = "Nome da camada",
-            value = node.name,
-            placeholder = "Camada",
-            onClick = { showNameDialog = true }
-        )
-        if (showNameDialog) {
-            FocusedInputDialog(
-                title = "Nome da Camada",
-                initialValue = node.name,
-                placeholder = "Relógio Principal",
-                exampleHint = "Ex: Relógio, Data Editorial, Bateria",
-                onDismiss = { showNameDialog = false },
-                onConfirm = { v ->
-                    update { it.copy(name = v.trim().ifBlank { it.name }) }
-                    onSaveFinished()
-                    showNameDialog = false
-                }
-            )
-        }
-
         when (node.type) {
             LayerType.TEXT -> {
                 FocusedFieldTrigger(
@@ -567,23 +545,11 @@ internal fun ContentTab(
                 }
             }
             LayerType.STACK -> {
-                StudioSection(title = "Organização da Pilha", summary = "${dirLabel(node.dir)} · ${node.children.size} itens", initiallyExpanded = true) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Dir.entries.forEach { d ->
-                            val sel = node.dir == d
-                            FilterChip(selected = sel, onClick = { update { it.copy(dir = d) }; onSaveFinished() }, label = { Text(dirLabel(d), fontSize = 11.sp) }, colors = prismFilterChipColors(), border = prismFilterChipBorder(sel))
-                        }
-                    }
-                    QuickPresetRow(
-                        items = listOf(
-                            "Justo 0px" to { update { it.copy(spacing = 0f) }; onSaveFinished() },
-                            "Compacto 8px" to { update { it.copy(spacing = 8f) }; onSaveFinished() },
-                            "Médio 16px" to { update { it.copy(spacing = 16f) }; onSaveFinished() },
-                            "Aberto 32px" to { update { it.copy(spacing = 32f) }; onSaveFinished() }
-                        )
-                    )
-                    PrecisionSliderField("Espaçamento", node.spacing, -60f..160f, "px", 0, onSaveFinished) { v -> update { it.copy(spacing = v) } }
-                }
+                Text(
+                    text = "Grupo com ${node.children.size} itens. Direção e espaçamento ficam em Forma & Fonte.",
+                    fontSize = 11.sp,
+                    color = PrismColors.MutedZinc
+                )
             }
             LayerType.DEPTH -> {
                 Text(

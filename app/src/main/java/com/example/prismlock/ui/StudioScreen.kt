@@ -405,6 +405,13 @@ fun StudioScreen(
     var layerClipboard by remember { mutableStateOf<List<LayerNode>>(emptyList()) }
     var renamingLayer by remember(project.id) { mutableStateOf<LayerNode?>(null) }
     var formulaLayer by remember(project.id) { mutableStateOf<LayerNode?>(null) }
+    var deletedLabel by remember(project.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(deletedLabel) {
+        if (deletedLabel != null) {
+            kotlinx.coroutines.delay(4000)
+            deletedLabel = null
+        }
+    }
     fun runItemAction(action: ItemAction) {
         val p = latestProject
         val sel = p.layers.find(selectedId) ?: return
@@ -489,6 +496,7 @@ fun StudioScreen(
             ItemAction.REPLACE_SVG -> onReplaceSvg()
             ItemAction.REPLACE_IMAGE -> onPickLayerImage()
             ItemAction.DELETE -> {
+                deletedLabel = if (top.size > 1) "${top.size} itens excluídos" else "\"${sel.name}\" excluído"
                 commitLayers(p.layers.removeAll(top))
                 multiMode = false
                 selectSingle(null)
@@ -904,6 +912,29 @@ fun StudioScreen(
                     }
                 }
                 HorizontalDivider(color = PrismColors.GlassBorder)
+
+                val deleted = deletedLabel
+                if (activeContextPanel == null && deleted != null) {
+                    DeletedUndoBar(label = deleted) {
+                        deletedLabel = null
+                        onUndo()
+                    }
+                    HorizontalDivider(color = PrismColors.GlassBorder)
+                } else if (activeContextPanel == null && selected != null) {
+                    SelectedLayerHeader(
+                        node = selected,
+                        multiCount = multiIds.size,
+                        onRename = { renamingLayer = selected },
+                        onToggleHidden = {
+                            val ids = if (multiIds.size > 1) multiIds else setOf(selected.id)
+                            val hide = !selected.hidden
+                            commitLayers(project.layers.mapAll(ids) { it.copy(hidden = hide) })
+                        },
+                        onDuplicate = { runItemAction(ItemAction.DUPLICATE) },
+                        onDelete = { runItemAction(ItemAction.DELETE) }
+                    )
+                    HorizontalDivider(color = PrismColors.GlassBorder)
+                }
 
                 PrimaryScrollableTabRow(
                     selectedTabIndex = tab.ordinal,

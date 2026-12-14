@@ -421,7 +421,6 @@ internal fun LayersTab(
         ) {
             val picked = if (multiIds.isEmpty()) setOfNotNull(selectedId) else multiIds
             val sel = remember(picked, project.layers) { project.layers.topLevelOf(picked) }
-            val allHidden = sel.isNotEmpty() && sel.all { project.layers.find(it)?.hidden == true }
             val allLocked = sel.isNotEmpty() && sel.all { project.layers.find(it)?.locked == true }
             Row(
                 Modifier
@@ -448,20 +447,8 @@ internal fun LayersTab(
                         onSelect(res.second)
                     }
                 }
-                BulkAction(if (allHidden) "Mostrar" else "Ocultar", if (allHidden) MIcons.Rounded.Visibility else MIcons.Rounded.VisibilityOff) {
-                    commitLayers(project.layers.mapAll(sel) { it.copy(hidden = !allHidden) })
-                }
                 BulkAction(if (allLocked) "Destravar" else "Travar", if (allLocked) MIcons.Rounded.LockOpen else MIcons.Rounded.Lock) {
                     commitLayers(project.layers.mapAll(sel) { it.copy(locked = !allLocked) })
-                }
-                BulkAction("Duplicar", MIcons.Rounded.ContentCopy) {
-                    val (next, _) = project.layers.duplicateAll(sel)
-                    commitLayers(next)
-                }
-                BulkAction("Excluir", MIcons.Rounded.DeleteOutline) {
-                    commitLayers(project.layers.removeAll(sel))
-                    onClearMulti()
-                    onSelect(null)
                 }
                 IconButton(onClick = onClearMulti, Modifier.size(30.dp)) {
                     Icon(MIcons.Rounded.Close, "Sair da seleção", tint = PrismColors.PureWhite, modifier = Modifier.size(16.dp))
@@ -640,13 +627,6 @@ internal fun LayersTab(
                             BulkAction(if (isRoot) "Trás" else "Descer", MIcons.Rounded.ArrowDownward) {
                                 commitLayers(project.layers.move(node.id, if (isRoot) -1 else 1))
                             }
-                            if (node.type != LayerType.DEPTH) {
-                                BulkAction("Duplicar", MIcons.Rounded.ContentCopy) {
-                                    val (next, copies) = project.layers.duplicateAll(setOf(node.id))
-                                    commitLayers(next)
-                                    copies.firstOrNull()?.let(onSelect)
-                                }
-                            }
                             if (!isRoot) {
                                 BulkAction("Tirar da pilha", MIcons.Rounded.LayersClear) {
                                     val box = probe.normBoxes()[node.id]
@@ -661,11 +641,6 @@ internal fun LayersTab(
                                     commitLayers(project.layers.ungroupStack(node.id, probe.normBoxes()))
                                     onSelect(node.children.first().id)
                                 }
-                            }
-                            BulkAction("Excluir", MIcons.Rounded.DeleteOutline) {
-                                val remaining = project.layers.removeNode(node.id)
-                                commitLayers(remaining)
-                                onSelect(null)
                             }
                         }
                     }
