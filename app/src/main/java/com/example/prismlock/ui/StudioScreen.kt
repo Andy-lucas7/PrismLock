@@ -207,7 +207,7 @@ private enum class StudioTab(val label: String) {
     LAYERS("Camadas"),
     CONTENT("Conteúdo"),
     SHAPE_FONT("Forma & Fonte"),
-    GLASS_COLOR("Aparência"),
+    GLASS_COLOR("Cor & Material"),
     POSITION_TOUCH("Posição & Toque")
 }
 
