@@ -347,12 +347,14 @@ object VStem {
             var base = 0
             for ((si, n) in segN.withIndex()) {
                 var maxW = 0f
-                var empty = false
-                for (j in 0 until n) { val v = cellW[base + j]; if (v < 0f) empty = true else maxW = max(maxW, v) }
-                if (empty) {
+                var empty = 0
+                for (j in 0 until n) { val v = cellW[base + j]; if (v < 0f) empty++ else maxW = max(maxW, v) }
+                if (empty > 0) {
                     // Abaixo da baseline (algarismos de estilo antigo que descem) a faixa vazia divide
-                    // o alongamento, senão o bojo que desce vira bico.
-                    val fill = if (anchors[si + 1] <= 0f || maxW < 0.5f) 1f else 0f
+                    // o alongamento, senão o bojo que desce vira bico. Só a sobra de curva (overshoot)
+                    // ocupa pouco do trecho; um algarismo baixo inteiro ("2" na altura-x) estica ele mesmo.
+                    val overshoot = maxW < 0.5f && empty * 2 > n
+                    val fill = if (anchors[si + 1] <= 0f || overshoot) 1f else 0f
                     for (j in 0 until n) if (cellW[base + j] < 0f) cellW[base + j] = fill
                 }
                 base += n
