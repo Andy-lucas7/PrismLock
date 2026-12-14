@@ -5,10 +5,7 @@ import android.content.Context
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PathMeasure
-import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Region
 import android.graphics.Typeface
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -23,10 +20,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.RandomAccessFile
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.roundToInt
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 data class FontAxis(val tag: String, val min: Float, val def: Float, val max: Float)
 
@@ -43,7 +36,11 @@ object FontManager {
         BundledFontSpec("res:playfair_display", "Playfair Display", R.font.playfair_display, "playfair_display.ttf"),
         BundledFontSpec("res:jetbrains_mono", "JetBrains Mono", R.font.jetbrains_mono, "jetbrains_mono.ttf"),
         BundledFontSpec("res:syne", "Syne", R.font.syne, "syne.ttf"),
-        BundledFontSpec("res:plus_jakarta_sans", "Plus Jakarta Sans", R.font.plus_jakarta_sans, "plus_jakarta_sans.ttf")
+        BundledFontSpec("res:plus_jakarta_sans", "Plus Jakarta Sans", R.font.plus_jakarta_sans, "plus_jakarta_sans.ttf"),
+        BundledFontSpec("res:roboto_flex", "Roboto Flex", R.font.roboto_flex, "roboto_flex.ttf"),
+        BundledFontSpec("res:oswald", "Oswald", R.font.oswald, "oswald.ttf"),
+        BundledFontSpec("res:barlow_condensed_thin", "Barlow Condensed Thin", R.font.barlow_condensed_thin, "barlow_condensed_thin.ttf"),
+        BundledFontSpec("res:saira_condensed_light", "Saira Condensed Light", R.font.saira_condensed_light, "saira_condensed_light.ttf")
     )
 
     val systemFamilies = listOf("sans-serif", "sans-serif-light", "sans-serif-condensed", "sans-serif-medium", "serif", "monospace", "cursive", "casual", "serif-monospace")
@@ -498,10 +495,14 @@ object StemStretch {
     private const val ATLAS_CHARS = "0123456789:"
     private val cache = LruCache<String, TextShape>(64)
     private val atlasCache = LruCache<String, GlyphAtlas>(6)
+    private val linesCache = LruCache<String, VStem.FontLines>(12)
+    private val glyphCache = LruCache<String, Path>(320)
 
     fun clearCaches() {
         cache.evictAll()
         atlasCache.evictAll()
+        linesCache.evictAll()
+        glyphCache.evictAll()
     }
 
     fun atlasKey(node: LayerNode, u: Float): String {
@@ -509,6 +510,128 @@ object StemStretch {
         val stretchY = node.stretch.coerceIn(1f, 3f)
         val comp = node.strokeCompensation.coerceIn(0f, 1.2f)
         return "${node.font}|${node.weight}|${node.axes}|$targetPx|${node.letterSpacing}|${node.lineSpacing}|${node.align}|$comp|$stretchY"
+    }
+
+    private fun faceKey(node: LayerNode) = "${node.font}|${node.weight}|${node.axes}"
+
+    fun configure(p: Paint, node: LayerNode, textPx: Float) {
+        p.isAntiAlias = true
+        p.isSubpixelText = true
+        p.typeface = FontManager.typeface(node.font, node.weight)
+        p.textSize = textPx
+        p.letterSpacing = node.letterSpacing
+        val v = FontManager.variation(node)
+        if (p.fontVariationSettings != v.ifEmpty { null }) p.fontVariationSettings = v.ifEmpty { null }
+    }
+
+    /** Paint de contornos em EM unidades, sem espaçamento (o espaçamento entra no layout). */
+    private fun glyphPaint(node: LayerNode): Paint = Paint(Paint.ANTI_ALIAS_FLAG).also {
+        configure(it, node, EM)
+        it.letterSpacing = 0f
+    }
+
+    /** Contornos do texto [s] (y para cima, união nonzero) achatados em polilinhas. */
+    private fun contoursOf(paint: Paint, s: String): List<VStem.Contour> {
+        val raw = Path()
+        paint.getTextPath(s, 0, s.length, 0f, 0f, raw)
+        if (raw.isEmpty) return emptyList()
+        val merged = Path()
+        if (!merged.op(raw, Path(), Path.Op.UNION)) merged.set(raw)
+        val pts = merged.approximate(EM * 0.0015f)
+        val out = ArrayList<VStem.Contour>()
+        val xs = ArrayList<Float>()
+        val ys = ArrayList<Float>()
+        fun flush() {
+            if (xs.size >= 3 && abs(xs.first() - xs.last()) < 1e-3f && abs(ys.first() - ys.last()) < 1e-3f) {
+                xs.removeAt(xs.lastIndex); ys.removeAt(ys.lastIndex)
+            }
+            if (xs.size >= 3) out += VStem.Contour(xs.toFloatArray(), ys.toFloatArray())
+            xs.clear(); ys.clear()
+        }
+        var i = 0
+        var prevFrac = -1f
+        while (i + 2 < pts.size) {
+            val frac = pts[i]
+            val x = pts[i + 1]
+            val y = -pts[i + 2]
+            // mesma fração em pontos seguidos = salto (moveTo) para um novo contorno
+            if (i > 0 && frac == prevFrac) flush()
+            if (xs.isEmpty() || abs(xs.last() - x) > 1e-4f || abs(ys.last() - y) > 1e-4f) {
+                xs += x; ys += y
+            }
+            prevFrac = frac
+            i += 3
+        }
+        flush()
+        return out
+    }
+
+    private fun fontLines(node: LayerNode, paint: Paint): VStem.FontLines {
+        val key = faceKey(node)
+        linesCache.get(key)?.let { return it }
+        val b = RectF()
+        val p = Path()
+        fun box(c: Char): RectF? {
+            val s = c.toString()
+            if (!paint.hasGlyph(s)) return null
+            p.reset()
+            paint.getTextPath(s, 0, 1, 0f, 0f, p)
+            if (p.isEmpty) return null
+            p.computeBounds(b, true)
+            return RectF(b)
+        }
+        val tops = "xzHE17dlk".mapNotNull { box(it)?.let { r -> -r.top } }
+        val bottoms = "pqg".mapNotNull { box(it)?.let { r -> -r.bottom } }
+        val xh = tops.firstOrNull() ?: (EM * 0.5f)
+        var stroke = 0f
+        for (c in "lIi1") {
+            if (!paint.hasGlyph(c.toString())) continue
+            val r = VStem.minRunAt(contoursOf(paint, c.toString()), xh * 0.5f, EM * 0.01f)
+            if (r != null) {
+                stroke = r
+                break
+            }
+        }
+        val lines = VStem.measureLines(EM, tops, bottoms, stroke)
+        linesCache.put(key, lines)
+        return lines
+    }
+
+    /** Glifo alongado em EM unidades, origem na baseline (y para baixo). Path compartilhado: copie antes de alterar. */
+    private fun stretchedGlyph(node: LayerNode, paint: Paint, s: String, stretchY: Float, comp: Float): Path {
+        val key = "${faceKey(node)}|$s|$stretchY|$comp"
+        glyphCache.get(key)?.let { return it }
+        val path = Path().apply { fillType = Path.FillType.WINDING }
+        if (stretchY <= 1.0005f) {
+            paint.getTextPath(s, 0, s.length, 0f, 0f, path)
+        } else {
+            val lines = fontLines(node, paint)
+            val out = VStem.stretchGlyph(contoursOf(paint, s), lines, stretchY, VStem.Params(compensation = comp))
+            for (c in out) {
+                for (i in 0 until c.size) {
+                    if (i == 0) path.moveTo(c.xs[i], -c.ys[i]) else path.lineTo(c.xs[i], -c.ys[i])
+                }
+                path.close()
+            }
+        }
+        glyphCache.put(key, path)
+        return path
+    }
+
+    private class Line(val glyphs: List<String>, val advances: FloatArray, val width: Float)
+
+    private fun layoutLine(paint: Paint, line: String, spacing: Float): Line {
+        val glyphs = ArrayList<String>(line.length)
+        var i = 0
+        while (i < line.length) {
+            val n = Character.charCount(line.codePointAt(i))
+            glyphs += line.substring(i, i + n)
+            i += n
+        }
+        val adv = FloatArray(glyphs.size) { paint.measureText(glyphs[it]) }
+        var w = adv.sum()
+        if (glyphs.size > 1) w += spacing * (glyphs.size - 1)
+        return Line(glyphs, adv, w)
     }
 
     fun getOrBakeAtlas(node: LayerNode, u: Float): GlyphAtlas {
@@ -519,50 +642,28 @@ object StemStretch {
         val stretchY = node.stretch.coerceIn(1f, 3f)
         val comp = node.strokeCompensation.coerceIn(0f, 1.2f)
         val scale = targetPx / EM
-
-        val workPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        configure(workPaint, node, EM)
-        val fm = workPaint.fontMetrics
-        val baseline = -fm.ascent
-        val b = RectF()
-        val baseStrokeEm = measureBaseStrokeWidth(workPaint, b)
-        val scaleM = Matrix().apply { setScale(scale, scale) }
-
+        val paint = glyphPaint(node)
+        val fm = paint.fontMetrics
+        val baseline = -fm.ascent * stretchY
+        val m = Matrix().apply { setScale(scale, scale); preTranslate(0f, baseline) }
         val map = HashMap<Char, BakedGlyph>(16)
-        var maxStretchedExtra = 0f
         for (ch in ATLAS_CHARS) {
             val s = ch.toString()
-            val adv = workPaint.measureText(s) * scale
-            val raw = Path().apply { fillType = Path.FillType.WINDING }
-            workPaint.getTextPath(s, 0, 1, 0f, baseline, raw)
-            val finalPath = if (stretchY <= 1.01f || raw.isEmpty) {
-                raw
-            } else {
-                raw.computeBounds(b, true)
-                val origH = (b.bottom - b.top).coerceAtLeast(1f)
-                val st = stretchContinuousWithNormalComp(raw, b.top, origH, stretchY, baseStrokeEm, comp)
-                st.computeBounds(b, true)
-                maxStretchedExtra = maxOf(maxStretchedExtra, (b.height() - origH).coerceAtLeast(0f))
-                st
-            }
-            finalPath.transform(scaleM)
+            val p = Path(stretchedGlyph(node, paint, s, stretchY, comp))
+            p.transform(m)
             val gb = RectF()
-            finalPath.computeBounds(gb, true)
-            map[ch] = BakedGlyph(ch, finalPath, adv, gb)
+            p.computeBounds(gb, true)
+            map[ch] = BakedGlyph(ch, p, paint.measureText(s) * scale, gb)
         }
-
-        val spaceAdv = workPaint.measureText(" ") * scale
-        val lineAdv = ((fm.descent - fm.ascent) + node.lineSpacing * EM + maxStretchedExtra) * scale
-        val letterSpPx = node.letterSpacing * targetPx
-        val atlas = GlyphAtlas(aKey, map, spaceAdv, lineAdv, letterSpPx, node.align)
+        val lineAdv = ((fm.descent - fm.ascent) * stretchY + node.lineSpacing * EM) * scale
+        val atlas = GlyphAtlas(aKey, map, paint.measureText(" ") * scale, lineAdv, node.letterSpacing * targetPx, node.align)
         atlasCache.put(aKey, atlas)
         return atlas
     }
 
     private fun tryAssembleFromAtlas(text: String, node: LayerNode, u: Float): TextShape? {
         if (text.isEmpty()) return null
-        for (i in text.indices) {
-            val c = text[i]
+        for (c in text) {
             if (c != ' ' && c != '\n' && ATLAS_CHARS.indexOf(c) < 0) return null
         }
         val atlas = atlasCache.get(atlasKey(node, u)) ?: return null
@@ -578,7 +679,6 @@ object StemStretch {
             lineWidths[i] = w
             if (w > maxW) maxW = w
         }
-
         val out = Path().apply { fillType = Path.FillType.WINDING }
         val tmp = Path()
         var yOff = 0f
@@ -593,10 +693,12 @@ object StemStretch {
                     xOff += atlas.spaceAdvance
                 } else {
                     val g = atlas.glyphs[c]
-                    if (g != null && !g.path.isEmpty) {
-                        tmp.set(g.path)
-                        tmp.offset(xOff, yOff)
-                        out.addPath(tmp)
+                    if (g != null) {
+                        if (!g.path.isEmpty) {
+                            tmp.set(g.path)
+                            tmp.offset(xOff, yOff)
+                            out.addPath(tmp)
+                        }
                         xOff += g.advance
                     }
                 }
@@ -604,30 +706,19 @@ object StemStretch {
             }
             yOff += atlas.lineAdvance
         }
-        val b = RectF()
         if (out.isEmpty) return TextShape(out, 0f, 0f, 0f)
+        val b = RectF()
         out.computeBounds(b, true)
         val shiftY = -b.top
         out.offset(0f, shiftY)
         return TextShape(out, maxW.coerceAtLeast(b.right), b.height(), shiftY)
     }
 
-    fun configure(p: Paint, node: LayerNode, textPx: Float) {
-        p.isAntiAlias = true
-        p.isSubpixelText = true
-        p.typeface = FontManager.typeface(node.font, node.weight)
-        p.textSize = textPx
-        p.letterSpacing = node.letterSpacing
-        val v = FontManager.variation(node)
-        if (p.fontVariationSettings != v.ifEmpty { null }) p.fontVariationSettings = v.ifEmpty { null }
-    }
-
-    fun shape(text: String, node: LayerNode, u: Float, paint: Paint = Paint()): TextShape {
+    fun shape(text: String, node: LayerNode, u: Float, @Suppress("UNUSED_PARAMETER") paint: Paint = Paint()): TextShape {
         val targetPx = (node.size * u).coerceAtLeast(1f)
         val stretchY = node.stretch.coerceIn(1f, 3f)
         val comp = node.strokeCompensation.coerceIn(0f, 1.2f)
-        val fontKey = "${node.font}|${node.weight}|${node.axes}|$targetPx|${node.letterSpacing}|${node.lineSpacing}|${node.align}|$comp"
-        val key = "$fontKey|$text|$stretchY"
+        val key = "${atlasKey(node, u)}|$text"
         cache.get(key)?.let { return it }
 
         tryAssembleFromAtlas(text, node, u)?.let { assembled ->
@@ -635,47 +726,39 @@ object StemStretch {
             return assembled
         }
 
-        val workPaint = Paint(paint)
-        val tmp = Path()
-        val b = RectF()
-        val scaleM = Matrix()
-
-        configure(workPaint, node, EM)
-        val fm = workPaint.fontMetrics
-        val lines = text.split('\n')
+        val gp = glyphPaint(node)
+        val fm = gp.fontMetrics
+        val spacing = node.letterSpacing * EM
+        val lines = text.split('\n').map { layoutLine(gp, it, spacing) }
+        val maxW = lines.maxOfOrNull { it.width } ?: 0f
+        val lineAdvance = (fm.descent - fm.ascent) * stretchY + node.lineSpacing * EM
+        var baseline = -fm.ascent * stretchY
         val out = Path().apply { fillType = Path.FillType.WINDING }
-        val widths = lines.map { workPaint.measureText(it) }
-        val maxW = widths.maxOrNull() ?: 0f
-        var baseline = -fm.ascent
-        val lineAdvance = (fm.descent - fm.ascent) + node.lineSpacing * EM
-        val baseStrokeEm = measureBaseStrokeWidth(workPaint, b)
-
-        for ((i, line) in lines.withIndex()) {
-            val dx = when (node.align) {
+        val tmp = Path()
+        for (line in lines) {
+            var x = when (node.align) {
                 Align.START -> 0f
-                Align.CENTER -> (maxW - widths[i]) / 2f
-                Align.END -> maxW - widths[i]
+                Align.CENTER -> (maxW - line.width) / 2f
+                Align.END -> maxW - line.width
             }
-            tmp.reset()
-            tmp.fillType = Path.FillType.WINDING
-            if (line.isNotEmpty()) workPaint.getTextPath(line, 0, line.length, dx, baseline, tmp)
-            if (stretchY <= 1.01f || tmp.isEmpty) {
-                out.addPath(tmp)
-                baseline += lineAdvance
-            } else {
-                tmp.computeBounds(b, true)
-                val origH = (b.bottom - b.top).coerceAtLeast(1f)
-                val stretched = stretchContinuousWithNormalComp(tmp, b.top, origH, stretchY, baseStrokeEm, comp)
-                stretched.computeBounds(b, true)
-                out.addPath(stretched)
-                baseline += lineAdvance + (b.height() - origH).coerceAtLeast(0f)
+            for ((gi, g) in line.glyphs.withIndex()) {
+                if (g.isNotBlank()) {
+                    val p = stretchedGlyph(node, gp, g, stretchY, comp)
+                    if (!p.isEmpty) {
+                        tmp.set(p)
+                        tmp.offset(x, baseline)
+                        out.addPath(tmp)
+                    }
+                }
+                x += line.advances[gi] + spacing
             }
+            baseline += lineAdvance
         }
 
         val scale = targetPx / EM
         val res = if (out.isEmpty) TextShape(out, 0f, 0f, 0f) else {
-            scaleM.setScale(scale, scale)
-            out.transform(scaleM)
+            out.transform(Matrix().apply { setScale(scale, scale) })
+            val b = RectF()
             out.computeBounds(b, true)
             val shiftY = -b.top
             out.offset(0f, shiftY)
@@ -685,212 +768,8 @@ object StemStretch {
         return res
     }
 
-    private fun measureBaseStrokeWidth(paint: Paint, b: RectF): Float {
-        val probe = Path()
-        val sample = if (paint.hasGlyph("I")) "I" else "1"
-        paint.getTextPath(sample, 0, sample.length, 0f, 0f, probe)
-        if (!probe.isEmpty) {
-            probe.computeBounds(b, true)
-            if (b.width() > 1f) return b.width()
-        }
-        return paint.textSize * 0.11f
-    }
-
     fun measureStrokeWidthPx(node: LayerNode, u: Float): Float {
         val targetPx = (node.size * u).coerceAtLeast(1f)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        configure(p, node, EM)
-        val b = RectF()
-        return measureBaseStrokeWidth(p, b) * (targetPx / EM)
-    }
-
-    /**
-     * Continuous vertical stretch with weighted C-infinity stem elongation and circular-smoothed
-     * normal-based stroke compensation with corner/tip protection.
-     */
-    private fun stretchContinuousWithNormalComp(
-        rawPath: Path,
-        top: Float,
-        origH: Float,
-        stretchY: Float,
-        baseStrokeWidth: Float,
-        strokeCompensation: Float
-    ): Path {
-        val outPath = Path().apply { fillType = rawPath.fillType }
-        val rawBounds = RectF()
-        rawPath.computeBounds(rawBounds, true)
-        val clipRect = Rect(
-            rawBounds.left.toInt() - 8,
-            rawBounds.top.toInt() - 8,
-            rawBounds.right.toInt() + 8,
-            rawBounds.bottom.toInt() + 8
-        )
-        val region = Region()
-        region.setPath(rawPath, Region(clipRect))
-
-        val pm = PathMeasure(rawPath, false)
-        val pos = FloatArray(2)
-        val tan = FloatArray(2)
-        val step = 1.0f
-        val safeOrigH = origH.coerceAtLeast(1f)
-        val halfStroke = baseStrokeWidth * 0.5f
-        val maxSafeOffset = baseStrokeWidth * 0.38f
-        val alpha = 0.34f
-        val twoPiF = (2.0 * Math.PI).toFloat()
-
-        fun stretchYWeighted(y: Float): Float {
-            val u = ((y - top) / safeOrigH).coerceIn(0f, 1f)
-            val twoPiU = twoPiF * u
-            val wIntegral = u - (alpha / twoPiF) * sin(twoPiU)
-            return top + safeOrigH * (u + (stretchY - 1f) * wIntegral)
-        }
-
-        do {
-            val len = pm.length
-            if (len <= 0.5f) continue
-            val pts = ArrayList<FloatArray>((len / step).toInt() + 4)
-            var dist = 0f
-            var cMinX = Float.MAX_VALUE
-            var cMaxX = -Float.MAX_VALUE
-            var cMinY = Float.MAX_VALUE
-            var cMaxY = -Float.MAX_VALUE
-            while (dist < len) {
-                if (pm.getPosTan(dist, pos, tan)) {
-                    val px = pos[0]
-                    val py = pos[1]
-                    if (px < cMinX) cMinX = px
-                    if (px > cMaxX) cMaxX = px
-                    if (py < cMinY) cMinY = py
-                    if (py > cMaxY) cMaxY = py
-                    pts.add(floatArrayOf(px, py, tan[0], tan[1]))
-                }
-                dist += step
-            }
-            val n = pts.size
-            if (n < 3) continue
-            fun wrap(idx: Int): Int = ((idx % n) + n) % n
-
-            // Protect small punctuation contours (e.g., ':' and '.'): stretch gently around center with zero thinning offset
-            val cW = cMaxX - cMinX
-            val cH = cMaxY - cMinY
-            if (cH <= baseStrokeWidth * 1.85f && cW <= baseStrokeWidth * 1.85f) {
-                val cMidY = (cMinY + cMaxY) * 0.5f
-                val midStretched = stretchYWeighted(cMidY)
-                val dotStretch = 1f + (stretchY - 1f) * 0.35f
-                for (i in 0 until n) {
-                    val p = pts[i]
-                    val xFinal = p[0]
-                    val yFinal = midStretched + (p[1] - cMidY) * dotStretch
-                    if (i == 0) outPath.moveTo(xFinal, yFinal) else outPath.lineTo(xFinal, yFinal)
-                }
-                outPath.close()
-                continue
-            }
-
-            var outVotes = 0
-            val probeStep = (n / 16).coerceAtLeast(1)
-            for (i in 0 until n step probeStep) {
-                val p = pts[i]
-                val candNx = p[3]
-                val candNy = -p[2]
-                val outHit = region.contains((p[0] + candNx * 1.5f).roundToInt(), (p[1] + candNy * 1.5f).roundToInt())
-                val inHit = region.contains((p[0] - candNx * 1.5f).roundToInt(), (p[1] - candNy * 1.5f).roundToInt())
-                if (!outHit && inHit) outVotes++ else if (outHit && !inHit) outVotes--
-            }
-            val outSign = if (outVotes != 0) {
-                if (outVotes > 0) 1f else -1f
-            } else {
-                var area2 = 0.0
-                for (i in 0 until n) {
-                    val p0 = pts[i]
-                    val p1 = pts[(i + 1) % n]
-                    area2 += p0[0].toDouble() * p1[1] - p1[0].toDouble() * p0[1]
-                }
-                if (area2 >= 0.0) 1f else -1f
-            }
-
-            // Classify contiguous horizontal lobes uniformly to preserve crisp stem tips and corners
-            val nxArr = FloatArray(n)
-            val nyArr = FloatArray(n)
-            val isHoriz = BooleanArray(n)
-            val lobeFactor = FloatArray(n) { 1f }
-            for (i in 0 until n) {
-                val p = pts[i]
-                val nx = p[3] * outSign
-                val ny = -p[2] * outSign
-                nxArr[i] = nx
-                nyArr[i] = ny
-                isHoriz[i] = abs(ny) > 0.20f
-            }
-
-            val firstNonHoriz = (0 until n).firstOrNull { !isHoriz[it] } ?: -1
-            if (firstNonHoriz < 0) {
-                val midP = pts[n / 2]
-                val dirY = if (nyArr[n / 2] > 0f) -1f else 1f
-                val probeDist = baseStrokeWidth * 1.45f
-                if ((cMaxX - cMinX) <= baseStrokeWidth * 1.38f &&
-                    region.contains(midP[0].roundToInt(), (midP[1] + dirY * probeDist).roundToInt())
-                ) {
-                    lobeFactor.fill(0f)
-                }
-            } else {
-                val run = ArrayList<Int>(64)
-                var offset = 0
-                while (offset < n) {
-                    val idx = wrap(firstNonHoriz + offset)
-                    if (!isHoriz[idx]) {
-                        offset++
-                        continue
-                    }
-                    run.clear()
-                    var minX = Float.MAX_VALUE
-                    var maxX = -Float.MAX_VALUE
-                    while (offset < n) {
-                        val cur = wrap(firstNonHoriz + offset)
-                        if (!isHoriz[cur]) break
-                        run.add(cur)
-                        val px = pts[cur][0]
-                        if (px < minX) minX = px
-                        if (px > maxX) maxX = px
-                        offset++
-                    }
-                    val lobeWidthX = maxX - minX
-                    val midIdx = run[run.size / 2]
-                    val midP = pts[midIdx]
-                    val dirY = if (nyArr[midIdx] > 0f) -1f else 1f
-                    val probeDist = baseStrokeWidth * 1.45f
-                    if (lobeWidthX <= baseStrokeWidth * 1.38f &&
-                        region.contains(midP[0].roundToInt(), (midP[1] + dirY * probeDist).roundToInt())
-                    ) {
-                        for (k in run) lobeFactor[k] = 0f
-                    }
-                }
-            }
-
-            for (i in 0 until n) {
-                val p = pts[i]
-                val x = p[0]
-                val y = p[1]
-                val nx = nxArr[i]
-                val ny = nyArr[i]
-
-                val u = ((y - top) / safeOrigH).coerceIn(0f, 1f)
-                val twoPiU = twoPiF * u
-                val wIntegral = u - (alpha / twoPiF) * sin(twoPiU)
-                val yStretched = top + safeOrigH * (u + (stretchY - 1f) * wIntegral)
-                val localStretchY = 1f + (stretchY - 1f) * (1f - alpha * cos(twoPiU))
-
-                val denom = sqrt(nx * nx + (ny * localStretchY) * (ny * localStretchY)).coerceAtLeast(0.0001f)
-                val rawOffset = halfStroke * strokeCompensation * (1.0f - (1.0f / denom))
-                val clampedOffset = (rawOffset * lobeFactor[i]).coerceIn(0f, maxSafeOffset)
-
-                val xFinal = x
-                val yFinal = yStretched - ny * clampedOffset
-                if (i == 0) outPath.moveTo(xFinal, yFinal) else outPath.lineTo(xFinal, yFinal)
-            }
-            outPath.close()
-        } while (pm.nextContour())
-
-        return outPath
+        return fontLines(node, glyphPaint(node)).stroke * (targetPx / EM)
     }
 }

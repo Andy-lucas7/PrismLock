@@ -34,7 +34,7 @@ O **PrismLock** é um estúdio completo de **Live Wallpaper (KLWP)** e **Widgets
   Configure cliques individuais por camada ou pilha na aba **Posição & Toque** para abrir aplicativos instalados, links e deep links, alternar ou ciclar variáveis globais, avançar o papel de parede do carrossel, controlar mídia ou abrir atalhos do sistema na Tela Inicial.
 
 - **Tipografia Elástica & Fontes Personalizadas**  
-  Alongamento vertical contínuo de fontes com controle de compensação de traço, detecção automática de fontes do sistema, **8 fontes OFL** embarcadas (`Outfit`, `Inter`, `Space Grotesk`, `Bebas Neue`, `Playfair Display`, `JetBrains Mono`, `Syne`, `Plus Jakarta Sans`), importação avulsa e sincronização automática com pasta de fontes (`.ttf` / `.otf`) com preview visual.
+  Alongamento vertical contínuo de fontes com controle de compensação de traço, detecção automática de fontes do sistema, **12 fontes OFL** embarcadas (`Outfit`, `Inter`, `Space Grotesk`, `Bebas Neue`, `Playfair Display`, `JetBrains Mono`, `Syne`, `Plus Jakarta Sans`, `Roboto Flex`, `Oswald`, `Barlow Condensed Thin`, `Saira Condensed Light`; licenças em `assets/licenses/`), importação avulsa e sincronização automática com pasta de fontes (`.ttf` / `.otf`) com preview visual.
 
 - **Hero Page, Hub Spotlight + Pacotes Portáteis `.prism` / `.widget.prism`**  
   - **Abertura Holográfica & Processo Isolado `:wallpaper`**: tela de boas-vindas AGSL com transição radial e serviço de papel de parede/widget isolado para liberação imediata de memória nativa e despertar instantâneo (`RGB_565`).

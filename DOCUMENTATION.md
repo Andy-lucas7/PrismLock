@@ -231,7 +231,7 @@ Adapta-se ao tipo da camada:
 
 - **Para `TEXT`:**
   - **Fonte, Peso & Tamanho:**
-    - `Ver Lista (N)`: abre o modal tipográfico completo exibindo o nome e a prévia `"12:45"` desenhada com cada fonte disponível (sistema Samsung detectado em runtime, 8 fontes OFL embarcadas + importadas).
+    - `Ver Lista (N)`: abre o modal tipográfico completo exibindo o nome e a prévia `"12:45"` desenhada com cada fonte disponível (sistema Samsung detectado em runtime, 12 fontes OFL embarcadas + importadas).
     - `Pasta de Fontes`: vincula uma pasta SAF com `.ttf` / `.otf`.
     - `Atualizar (↻)`: ressincroniza novas fontes adicionadas à pasta.
     - `+ TTF/OTF`: importa um arquivo de fonte avulso.

@@ -24,7 +24,7 @@ AGENTS.md — PRISMLOCK ENGINE (SYSTEM DIRECTIVES & ARCHITECTURE)
 	• Curva vertical C∞ ponderada (alpha = 0.34f) que alivia arcos/barras de topo e base para priorizar o alongamento das hastes verticais.
 	• PathMeasure com passo fino (1.0f) sobre Paint.getTextPath + compensação trigonométrica pela normal externa (padrão strokeCompensation = 1.0f, trava anti-estrangulamento máx. baseStrokeWidth * 0.38f).
 	• Proteção uniforme por lóbulo horizontal (lobeFactor) + proteção de pontuação pequena (: / .) e deslocamento puro no eixo vertical (xFinal = x), impedindo pontas/dentes côncavos nos terminais.
-	• Fontes Samsung (/system/fonts/SamsungSharpSans*, OneUISans*, SEC*) são detectadas em runtime sem empacotar binários proprietários no APK; o app inclui 8 fontes OFL em res/font/ e sincronização SAF via custom_fonts/ com parser OpenType name.
+	• Fontes Samsung (/system/fonts/SamsungSharpSans*, OneUISans*, SEC*) são detectadas em runtime sem empacotar binários proprietários no APK; o app inclui 12 fontes OFL em res/font/ (licenças em assets/licenses/) e sincronização SAF via custom_fonts/ com parser OpenType name.
 • Vidro e Cristal Óptico (LiquidGlassRenderer):
 	• 6 modos de preenchimento: Sólido, Gradiente, Adaptativo, Fosco, Cristal Óptico (AGSL) e Vazado, incluindo camadas LayerType.IMAGE em Fosco e Cristal Óptico usando o canal Alpha da imagem (extractAlpha + DST_IN) como lensHeightMap.
 	• No Cristal Óptico: todos os BitmapShader (sharpBg e frostedBg) usam Shader.TileMode.CLAMP e bitmaps opacos/HardwareBuffer SRGB. O jateamento (uFrostAmount) DEVE misturar diretamente sharpBg e frostedBg na leitura refratada (mix(sharpRefracted.rgb, frostedRefracted.rgb, uFrostAmount)), funcionando mesmo com preenchimento 0% opaco.
