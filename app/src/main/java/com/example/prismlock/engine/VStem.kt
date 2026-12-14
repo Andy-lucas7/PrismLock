@@ -333,7 +333,7 @@ object VStem {
             }
         }
         // Alvo de cada âncora: proporcional (s·y), exceto a divisão estrutural do algarismo, que vai
-        // para o meio da altura final (metade perna, metade bojo/triângulo/gancho), sem comprimir lado nenhum.
+        // para a mesma proporção que tem no desenho da fonte, sem comprimir lado nenhum.
         split?.let { y -> anchors = (anchors.toList() + y).sorted().toFloatArray() }
         val tgt = FloatArray(anchors.size) { s * anchors[it] }
         split?.let { y ->
@@ -357,7 +357,9 @@ object VStem {
             val cHi = content(y, hi)
             val loMax = s * lo + (y - lo) + cLo * cap
             val hiMin = s * hi - (hi - y) - cHi * cap
-            val want = s * (ymin + ymax) * 0.5f
+            // Alvo: a proporção que a própria fonte desenhou (Bebas, Inter e Outfit dividem bojo/perna
+            // em alturas diferentes); a âncora só impede que um lado roube o alongamento do outro.
+            val want = s * y
             // Sem folga para os dois: a parte frágil (perna curva do 9, braço do 6) leva o máximo que
             // aguenta e o resto vai para a parte com paredes retas.
             val t = if (hiMin <= loMax) want.coerceIn(hiMin, loMax) else if (cLo < cHi) loMax else hiMin
