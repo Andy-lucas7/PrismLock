@@ -70,6 +70,18 @@ data class HitBox(
 
 class LiquidGlassRenderer {
     companion object {
+        private const val MAX_FROSTED_RADII = 3
+
+        /** Sigma que o RenderEffect usa para um raio (HWUI: 0.57735·r + 0.5). */
+        private fun blurSigma(radius: Float): Float = 0.57735f * radius + 0.5f
+
+        /**
+         * Raio equivalente numa imagem reduzida [factor] vezes: devolve o MESMO sigma depois de ampliada.
+         * Dividir o raio pelo fator deixava o blur em meia/quarta resolução mais forte que o em resolução cheia.
+         */
+        private fun scaledBlurRadius(radius: Float, factor: Float): Float =
+            ((radius + 0.866f) / factor - 0.866f).coerceAtLeast(0.5f)
+
         // Mode C: Classic Frosted Glass (1:1 blurred background + saturation boost + fine grain + tint)
         private const val BLUR_AGSL = """
             uniform shader content;
@@ -77,6 +89,7 @@ class LiquidGlassRenderer {
             uniform float uSaturation;
             uniform float4 uTint;
             uniform float uGrain;
+            uniform float3 uBgMap;
 
             float hash12(float2 p) {
                 float3 p3 = fract(float3(p.xyx) * 0.1031);
@@ -86,7 +99,7 @@ class LiquidGlassRenderer {
 
             half4 main(float2 fragCoord) {
                 float2 maxBounds = max(uResolution - float2(2.0), float2(2.0));
-                float2 safeUV = clamp(fragCoord, float2(2.0), maxBounds);
+                float2 safeUV = clamp(fragCoord * uBgMap.x + uBgMap.yz, float2(2.0), maxBounds);
                 float3 col = float3(content.eval(safeUV).rgb);
                 float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
                 col = mix(float3(luma), col, uSaturation);
@@ -113,6 +126,7 @@ class LiquidGlassRenderer {
             uniform float uLightAngle;
             uniform float uSaturation;
             uniform float4 uTint;
+            uniform float3 uBgMap;
 
             half4 main(float2 fragCoord) {
                 float2 maxBounds = max(uResolution - float2(2.0), float2(2.0));
@@ -132,10 +146,10 @@ class LiquidGlassRenderer {
                 float3 normal = normalize(float3(dx, dy, 1.0));
 
                 float2 refractedUV = fragCoord + normal.xy * uRefractionOffsetPx;
-                float2 safeUV = clamp(refractedUV, float2(2.0), maxBounds);
+                float2 safeUV = clamp(refractedUV * uBgMap.x + uBgMap.yz, float2(2.0), maxBounds);
                 float2 disp = normal.xy * (uDispersion * (max(uBoxSize.x, uBoxSize.y) + uRefractionOffsetPx * 1.5));
-                float2 safeR = clamp(refractedUV + disp, float2(2.0), maxBounds);
-                float2 safeB = clamp(refractedUV - disp, float2(2.0), maxBounds);
+                float2 safeR = clamp((refractedUV + disp) * uBgMap.x + uBgMap.yz, float2(2.0), maxBounds);
+                float2 safeB = clamp((refractedUV - disp) * uBgMap.x + uBgMap.yz, float2(2.0), maxBounds);
 
                 float3 sharpSample = float3(
                     float(backgroundTex.eval(safeR).r),
@@ -205,6 +219,41 @@ class LiquidGlassRenderer {
         val wakeDeltaMatrix = Matrix()
         val lensDeltaMatrix = Matrix()
         val tmpBounds = RectF()
+        /** Tela -> fundo para o vidro ler o fundo exatamente como ele está desenhado (escala fixa + deslocamento do plano). */
+        var bgMapA = 1f
+        var bgMapBx = 0f
+        var bgMapBy = 0f
+    }
+
+    /** Fundo desenhado como c + (dx, dy) + s·(q − c); o vidro amostra q = p/s + c − (c + d)/s. */
+    private fun setGlassBgPlane(w: Int, h: Int, scale: Float, dx: Float, dy: Float) {
+        val s = scale.coerceAtLeast(1e-3f)
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val space = ws
+        space.bgMapA = 1f / s
+        space.bgMapBx = cx - (cx + dx) / s
+        space.bgMapBy = cy - (cy + dy) / s
+    }
+
+    /** Fundo de vídeo no wallpaper: o serviço não liga o Movimento 3D, então os planos ficam sem a escala fixa. */
+    @Volatile var staticPlanes = false
+
+    /** Escala fixa dos planos de fundo/recorte (1 sem Movimento 3D, em widget ou com fundo de vídeo). */
+    private fun planeScale(project: Project, w: Int, h: Int): Float =
+        if (project.isWidget || staticPlanes) 1f else project.motion.planeOverscan(w, h)
+
+    private inline fun inPlane(canvas: Canvas, w: Int, h: Int, scale: Float, dx: Float, dy: Float, draw: () -> Unit) {
+        if (scale <= 1.0005f && abs(dx) < 0.01f && abs(dy) < 0.01f) {
+            draw()
+            return
+        }
+        val sc = canvas.save()
+        canvas.translate(w * 0.5f + dx, h * 0.5f + dy)
+        canvas.scale(scale, scale)
+        canvas.translate(-w * 0.5f, -h * 0.5f)
+        draw()
+        canvas.restoreToCount(sc)
     }
 
     private val workspaces = ThreadLocal.withInitial { Workspace() }
@@ -355,7 +404,9 @@ class LiquidGlassRenderer {
         }
     }
 
-    private val frostedShaderCache = LruCache<String, BitmapShader>(1)
+    // Uma entrada por raio de blur distinto na cena: com 1 só, dois vidros de blur diferentes se expulsavam
+    // (o Estúdio mostrava o blur de um no outro e o bake refazia o desfoque a cada camada).
+    private val frostedShaderCache = LruCache<String, BitmapShader>(MAX_FROSTED_RADII)
     private val lensHeightCache = object : LruCache<String, Bitmap>(4 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.allocationByteCount / 1024).coerceAtLeast(1)
     }
@@ -672,11 +723,14 @@ class LiquidGlassRenderer {
         val hasMotion = motion.enabled && !project.isWidget &&
             (abs(motionNormX) > 0.0005f || abs(motionNormY) > 0.0005f)
         val maxShift = if (motion.enabled && !project.isWidget) motion.maxShiftPx(screenW) else 0f
-        val bgShiftX = motionNormX * maxShift * motion.backgroundDepth
-        val bgShiftY = motionNormY * maxShift * motion.backgroundDepth
-        val bgOverscan = if (hasMotion) motion.coverScale(bgShiftX, bgShiftY, screenW, screenH) else 1f
-        val subjShiftX = motionNormX * maxShift * motion.subjectDepth
-        val subjShiftY = motionNormY * maxShift * motion.subjectDepth
+        // Vídeo não tem Movimento 3D (o serviço não liga o sensor), então nem a escala fixa se aplica.
+        val videoBg = liveVideoMode && bg != null && bg === sharpBgBmp
+        val planeS = if (videoBg) 1f else planeScale(project, screenW, screenH)
+        val bgShiftX = if (hasMotion) motionNormX * maxShift * motion.backgroundDepth else 0f
+        val bgShiftY = if (hasMotion) motionNormY * maxShift * motion.backgroundDepth else 0f
+        val subjShiftX = if (hasMotion) motionNormX * maxShift * motion.subjectDepth else 0f
+        val subjShiftY = if (hasMotion) motionNormY * maxShift * motion.subjectDepth else 0f
+        setGlassBgPlane(screenW, screenH, planeS, bgShiftX, bgShiftY)
 
         @Suppress("DEPRECATION")
         canvas.getMatrix(rootMatrix)
@@ -684,20 +738,15 @@ class LiquidGlassRenderer {
 
         canvas.drawColor(Color.BLACK, PorterDuff.Mode.SRC)
         if (bg != null) {
-            if (hasMotion) {
-                canvas.save()
-                canvas.translate(screenW * 0.5f + bgShiftX, screenH * 0.5f + bgShiftY)
-                canvas.scale(bgOverscan, bgOverscan)
-                canvas.translate(-screenW * 0.5f, -screenH * 0.5f)
+            inPlane(canvas, screenW, screenH, planeS, bgShiftX, bgShiftY) {
+                if (videoBg) {
+                    canvas.drawBitmap(bg, 0f, 0f, null)
+                } else {
+                    liveVideoMode = false
+                    ensureSharpBg(bg, screenW, screenH)
+                    canvas.drawRenderNode(bgNode)
+                }
             }
-            if (liveVideoMode && bg === sharpBgBmp) {
-                canvas.drawBitmap(bg, 0f, 0f, null)
-            } else {
-                liveVideoMode = false
-                ensureSharpBg(bg, screenW, screenH)
-                canvas.drawRenderNode(bgNode)
-            }
-            if (hasMotion) canvas.restore()
         } else {
             liveVideoMode = false
             canvas.drawColor(0xFF0A0D14.toInt(), PorterDuff.Mode.SRC)
@@ -730,14 +779,7 @@ class LiquidGlassRenderer {
                         paint.reset()
                         paint.isAntiAlias = true
                         paint.alpha = (node.opacity * condAlpha * 255).roundToInt().coerceIn(0, 255)
-                        if (hasMotion) {
-                            canvas.save()
-                            canvas.translate(screenW * 0.5f + subjShiftX, screenH * 0.5f + subjShiftY)
-                            canvas.scale(bgOverscan, bgOverscan)
-                            canvas.translate(-screenW * 0.5f, -screenH * 0.5f)
-                            drawBitmapCenterCrop(canvas, depthMask, screenW, screenH, paint)
-                            canvas.restore()
-                        } else {
+                        inPlane(canvas, screenW, screenH, planeS, subjShiftX, subjShiftY) {
                             drawBitmapCenterCrop(canvas, depthMask, screenW, screenH, paint)
                         }
                     }
@@ -1081,7 +1123,7 @@ class LiquidGlassRenderer {
         if (lowRes) {
             val lowW = (w / 4).coerceAtLeast(16)
             val lowH = (h / 4).coerceAtLeast(16)
-            val lowR = (r / 4f).coerceAtLeast(0.5f)
+            val lowR = scaledBlurRadius(r, w.toFloat() / lowW)
             return renderLowResBlurredBitmap(sharp, lowW, lowH, lowR).apply { setHasAlpha(false) }
         }
         return renderBlurredBitmap(sharp, w, h, r).apply { setHasAlpha(false) }
@@ -1131,6 +1173,8 @@ class LiquidGlassRenderer {
         }
 
         val adaptive = extractAdaptiveColor(sharpBgBmp ?: sharpBg)
+        val planeS = planeScale(project, screenW, screenH)
+        setGlassBgPlane(screenW, screenH, planeS, 0f, 0f)
         var mainBounds: RectF? = null
         var clockCx = screenW * 0.5f
         var clockCy = screenH * 0.25f
@@ -1234,7 +1278,9 @@ class LiquidGlassRenderer {
                 cc.drawColor(Color.BLACK, PorterDuff.Mode.SRC)
                 val baseSharp = sharpBgBmp ?: sharpBg
                 if (baseSharp != null) {
-                    drawBitmapCenterCrop(cc, baseSharp, screenW, screenH, Paint(Paint.FILTER_BITMAP_FLAG))
+                    inPlane(cc, screenW, screenH, planeS, 0f, 0f) {
+                        drawBitmapCenterCrop(cc, baseSharp, screenW, screenH, Paint(Paint.FILTER_BITMAP_FLAG))
+                    }
                 } else {
                     cc.drawColor(0xFF0A0D14.toInt(), PorterDuff.Mode.SRC)
                 }
@@ -1247,7 +1293,9 @@ class LiquidGlassRenderer {
                     paint.reset()
                     paint.isAntiAlias = true
                     paint.alpha = ((depthNode?.opacity ?: 1f) * 255).roundToInt().coerceIn(0, 255)
-                    drawBitmapCenterCrop(cc, depthMask!!, screenW, screenH, paint)
+                    inPlane(cc, screenW, screenH, planeS, 0f, 0f) {
+                        drawBitmapCenterCrop(cc, depthMask!!, screenW, screenH, paint)
+                    }
                 }
                 overlayLayerBmp?.let { front ->
                     if (!front.isRecycled) cc.drawBitmap(front, 0f, 0f, null)
@@ -1344,21 +1392,14 @@ class LiquidGlassRenderer {
         val itemShiftY = motionNormY * maxShift * motion.itemsDepth
         val subjShiftX = motionNormX * maxShift * motion.subjectDepth
         val subjShiftY = motionNormY * maxShift * motion.subjectDepth
-        val bgOverscan = if (hasMotion) motion.coverScale(bgShiftX, bgShiftY, targetW, targetH) else 1f
+        val planeS = planeScale(project, targetW, targetH)
 
         val baseSharp = sharpBgBmp ?: sharpBg
         if (baseSharp != null && !baseSharp.isRecycled) {
             filterPaint.reset()
             filterPaint.isAntiAlias = true
             filterPaint.isFilterBitmap = true
-            if (bgOverscan > 1.0005f || hasMotion) {
-                canvas.save()
-                canvas.translate(targetW * 0.5f + bgShiftX, targetH * 0.5f + bgShiftY)
-                canvas.scale(bgOverscan, bgOverscan)
-                canvas.translate(-targetW * 0.5f, -targetH * 0.5f)
-                canvas.drawBitmap(baseSharp, null, dstRectF, filterPaint)
-                canvas.restore()
-            } else {
+            inPlane(canvas, targetW, targetH, planeS, bgShiftX, bgShiftY) {
                 canvas.drawBitmap(baseSharp, null, dstRectF, filterPaint)
             }
         } else {
@@ -1417,14 +1458,7 @@ class LiquidGlassRenderer {
             filterPaint.isAntiAlias = true
             filterPaint.isFilterBitmap = true
             filterPaint.alpha = ((depthNode?.opacity ?: 1f) * la * 255f).roundToInt().coerceIn(0, 255)
-            if (bgOverscan > 1.0005f || hasMotion) {
-                canvas.save()
-                canvas.translate(targetW * 0.5f + subjShiftX, targetH * 0.5f + subjShiftY)
-                canvas.scale(bgOverscan, bgOverscan)
-                canvas.translate(-targetW * 0.5f, -targetH * 0.5f)
-                canvas.drawBitmap(depthMask, null, dstRectF, filterPaint)
-                canvas.restore()
-            } else {
+            inPlane(canvas, targetW, targetH, planeS, subjShiftX, subjShiftY) {
                 canvas.drawBitmap(depthMask, null, dstRectF, filterPaint)
             }
         }
@@ -1468,13 +1502,18 @@ class LiquidGlassRenderer {
             if (complete != null) {
                 c.drawBitmap(complete, null, dstRectF, filterPaint)
             } else {
-                if (baseSharp != null && !baseSharp.isRecycled) c.drawBitmap(baseSharp, null, dstRectF, filterPaint)
+                val planeS = planeScale(project, targetW, targetH)
+                if (baseSharp != null && !baseSharp.isRecycled) {
+                    inPlane(c, targetW, targetH, planeS, 0f, 0f) { c.drawBitmap(baseSharp, null, dstRectF, filterPaint) }
+                }
                 if (project.dim > 0.005f) {
                     dimPaint.color = Color.argb((project.dim.coerceIn(0f, 0.8f) * alpha).roundToInt(), 0, 0, 0)
                     c.drawRect(dstRectF, dimPaint)
                 }
                 if (!scene.clockLayerBitmap.isRecycled) c.drawBitmap(scene.clockLayerBitmap, null, dstRectF, filterPaint)
-                if (scene.showDepth && depthMask != null && !depthMask.isRecycled) c.drawBitmap(depthMask, null, dstRectF, filterPaint)
+                if (scene.showDepth && depthMask != null && !depthMask.isRecycled) {
+                    inPlane(c, targetW, targetH, planeS, 0f, 0f) { c.drawBitmap(depthMask, null, dstRectF, filterPaint) }
+                }
                 val overlay = scene.overlayLayerBitmap
                 if (overlay != null && !overlay.isRecycled) c.drawBitmap(overlay, null, dstRectF, filterPaint)
             }
@@ -1500,18 +1539,15 @@ class LiquidGlassRenderer {
             filterPaint.isAntiAlias = true
             filterPaint.isFilterBitmap = true
             val motion = project.motion
-            if (motion.enabled && motion.homeScreen && !project.isWidget) {
-                val maxShift = motion.maxShiftPx(targetW)
-                val homeShiftX = motionNormX * maxShift * motion.backgroundDepth
-                val homeShiftY = motionNormY * maxShift * motion.backgroundDepth
-                val overscan = motion.coverScale(homeShiftX, homeShiftY, targetW, targetH)
-                canvas.save()
-                canvas.translate(targetW * 0.5f + homeShiftX, targetH * 0.5f + homeShiftY)
-                canvas.scale(overscan, overscan)
-                canvas.translate(-targetW * 0.5f, -targetH * 0.5f)
-                canvas.drawBitmap(baseSharp, null, dstRectF, filterPaint)
-                canvas.restore()
-            } else {
+            // Mesma escala fixa da tela de bloqueio (sem salto ao desbloquear); só desloca se o 3D vale na Tela Inicial.
+            val planeS = planeScale(project, targetW, targetH)
+            val moves = motion.enabled && motion.homeScreen && !project.isWidget
+            val maxShift = if (moves) motion.maxShiftPx(targetW) else 0f
+            inPlane(
+                canvas, targetW, targetH, planeS,
+                motionNormX * maxShift * motion.backgroundDepth,
+                motionNormY * maxShift * motion.backgroundDepth
+            ) {
                 canvas.drawBitmap(baseSharp, null, dstRectF, filterPaint)
             }
         } else {
@@ -1580,7 +1616,7 @@ class LiquidGlassRenderer {
                 if (req.bgId != lastBgId || req.src.isRecycled) continue
                 val lowW = (req.w / 4).coerceAtLeast(16)
                 val lowH = (req.h / 4).coerceAtLeast(16)
-                val lowRadius = (req.radius / 4f).coerceAtLeast(0.5f)
+                val lowRadius = scaledBlurRadius(req.radius, req.w.toFloat() / lowW)
                 val blurred = renderLowResBlurredBitmap(req.src, lowW, lowH, lowRadius)
                 if (req.bgId != lastBgId) {
                     runCatching { blurred.recycle() }
@@ -1635,7 +1671,7 @@ class LiquidGlassRenderer {
         val useHalfRes = w >= 480 && h >= 480
         val targetW = if (useHalfRes) (w / 2).coerceAtLeast(16) else w
         val targetH = if (useHalfRes) (h / 2).coerceAtLeast(16) else h
-        val targetRadius = if (useHalfRes) (clampedRadius * 0.5f).coerceAtLeast(0.5f) else clampedRadius
+        val targetRadius = if (useHalfRes) scaledBlurRadius(clampedRadius, w.toFloat() / targetW) else clampedRadius
         val blurred = renderBlurredBitmap(src, targetW, targetH, targetRadius)
         blurred.setHasAlpha(false)
         val shader = BitmapShader(blurred, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
@@ -1658,8 +1694,11 @@ class LiquidGlassRenderer {
         rec.drawColor(Color.BLACK)
         rec.drawBitmap(src, null, Rect(0, 0, lowW, lowH), Paint(Paint.FILTER_BITMAP_FLAG))
         interactiveBlurNode.endRecording()
-        offscreenInteractive.render(interactiveBlurNode, lowW, lowH, isOpaque = true, timeoutMs = 45L)
-            ?: fastBoxBlur(Bitmap.createScaledBitmap(src, lowW, lowH, true), lowRadius.roundToInt().coerceIn(1, 30))
+        // Roda na thread de blur, não na UI: esperar a GPU custa menos que cair no desfoque de CPU.
+        offscreenInteractive.render(interactiveBlurNode, lowW, lowH, isOpaque = true, timeoutMs = 200L)
+            ?: Bitmap.createScaledBitmap(src, lowW, lowH, true).let { scaled ->
+                fastBoxBlur(scaled, blurSigma(lowRadius)).also { if (scaled !== src && !scaled.isRecycled) scaled.recycle() }
+            }
     }
 
     private fun renderBlurredBitmap(src: Bitmap, w: Int, h: Int, radius: Float): Bitmap = synchronized(blurLock) {
@@ -1677,20 +1716,25 @@ class LiquidGlassRenderer {
         val gpuResult = offscreenBlur.render(blurGenNode, w, h, isOpaque = true, timeoutMs = 200L)
         if (gpuResult != null) return gpuResult
         val scaledSrc = if (src.width == w && src.height == h) src else Bitmap.createScaledBitmap(src, w, h, true)
-        return fastBoxBlur(scaledSrc, radius.roundToInt().coerceIn(1, 80)).also {
+        return fastBoxBlur(scaledSrc, blurSigma(radius)).also {
             if (scaledSrc !== src && !scaledSrc.isRecycled) scaledSrc.recycle()
         }
     }
 
-    private fun fastBoxBlur(src: Bitmap, radius: Int): Bitmap {
+    /**
+     * Reserva de CPU quando a GPU não responde. Três passadas de caixa de raio r somam variância r·(r+1),
+     * então r sai do sigma pedido: o resultado tem a mesma força do blur da GPU (antes eram 2 passadas com
+     * o raio cru, ~40% mais forte, e o blur "pulava" quando a reserva entrava).
+     */
+    private fun fastBoxBlur(src: Bitmap, sigma: Float): Bitmap {
         val w = src.width
         val h = src.height
         val pix = IntArray(w * h)
         val tmp = IntArray(w * h)
         src.getPixels(pix, 0, w, 0, 0, w, h)
-        val r = radius.coerceIn(1, 60)
+        val r = ((kotlin.math.sqrt(1.0 + 4.0 * sigma * sigma) - 1.0) * 0.5).roundToInt().coerceIn(1, 60)
         val div = r * 2 + 1
-        repeat(2) {
+        repeat(3) {
             for (y in 0 until h) {
                 val rowOff = y * w
                 var rSum = 0; var gSum = 0; var bSum = 0
@@ -2461,6 +2505,7 @@ class LiquidGlassRenderer {
         blurShader.setFloatUniform("uSaturation", g.saturation)
         blurShader.setFloatUniform("uTint", r, gr, b, a)
         blurShader.setFloatUniform("uGrain", g.grain)
+        blurShader.setFloatUniform("uBgMap", ws.bgMapA, ws.bgMapBx, ws.bgMapBy)
 
         val useImgMask = imageMaskBmp != null && !imageMaskBmp.isRecycled
         val saveCount = if (useImgMask) {
@@ -2576,6 +2621,7 @@ class LiquidGlassRenderer {
         crystalShader.setFloatUniform("uLightAngle", g.lightAngle)
         crystalShader.setFloatUniform("uSaturation", g.saturation)
         crystalShader.setFloatUniform("uTint", r, gr, b, a)
+        crystalShader.setFloatUniform("uBgMap", ws.bgMapA, ws.bgMapBx, ws.bgMapBy)
 
         val saveCount = if (useImgMask) {
             layerPaint.reset()

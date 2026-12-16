@@ -34,9 +34,8 @@ data class MotionScene(
 
     /**
      * Menor escala (em torno do centro) que mantém a tela coberta com o fundo deslocado em
-     * (bgShiftX, bgShiftY). É 1 com o celular parado, então o enquadramento em repouso é idêntico ao
-     * frame pré-composto e ao vidro; cresce de forma contínua só enquanto há inclinação. O recorte 3D
-     * usa a MESMA escala do fundo de onde foi recortado (só o deslocamento muda entre os planos).
+     * (bgShiftX, bgShiftY). Os desenhos usam [planeOverscan], que é esta escala para o deslocamento
+     * MÁXIMO; o recorte 3D usa a mesma escala do fundo de onde foi recortado.
      */
     fun coverScale(bgShiftX: Float, bgShiftY: Float, screenWidthPx: Int, screenHeightPx: Int): Float {
         val w = screenWidthPx.coerceAtLeast(1).toFloat()
@@ -45,6 +44,23 @@ data class MotionScene(
         val needY = 2f * kotlin.math.abs(bgShiftY) / h
         val need = maxOf(needX, needY)
         return if (need <= 1e-5f) 1f else 1f + need + 1f / minOf(w, h)
+    }
+
+    /**
+     * Escala FIXA do fundo e do recorte 3D com o Movimento 3D ligado: cobre o maior deslocamento que
+     * qualquer um dos dois planos pode ter, então durante a inclinação o fundo só desliza. A escala que
+     * variava com a inclinação prendia uma borda da foto e esticava a imagem em vez de deslocá-la.
+     * Vale também em repouso, no frame pré-composto e na leitura do vidro, para tudo bater sem salto.
+     */
+    fun planeOverscan(screenWidthPx: Int, screenHeightPx: Int): Float {
+        if (!enabled) return 1f
+        val m = maxShiftPx(screenWidthPx) * maxOf(kotlin.math.abs(backgroundDepth), kotlin.math.abs(subjectDepth))
+        return coverScale(
+            if (axes != MotionAxes.VERTICAL) m else 0f,
+            if (axes != MotionAxes.HORIZONTAL) m else 0f,
+            screenWidthPx,
+            screenHeightPx
+        )
     }
 }
 

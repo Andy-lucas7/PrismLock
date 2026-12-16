@@ -185,6 +185,10 @@ class PrismWallpaperService : WallpaperService() {
             }
         }
         @Volatile private var isVideoActive = false
+            set(value) {
+                field = value
+                renderer.staticPlanes = value
+            }
         private var power = PowerSettings()
         /** Economia de bateria ativa: sem vídeo ao vivo (fica o quadro baked) e sem sensores de parallax. */
         private var saverOn = false

@@ -35,4 +35,22 @@ class MotionCoverScaleTest {
             }
         }
     }
+
+    @Test
+    fun planeOverscanIsConstantAndCoversEveryShift() {
+        val w = 1080
+        val h = 2400
+        val s = scene.planeOverscan(w, h)
+        val m = scene.maxShiftPx(w)
+        assertTrue(s > 1f)
+        for (nx in listOf(-1f, -0.4f, 0f, 0.7f, 1f)) {
+            for (ny in listOf(-1f, 0f, 1f)) {
+                val dx = nx * m * scene.backgroundDepth
+                val dy = ny * m * scene.backgroundDepth
+                assertTrue(w * 0.5f * s - kotlin.math.abs(dx) >= w * 0.5f)
+                assertTrue(h * 0.5f * s - kotlin.math.abs(dy) >= h * 0.5f)
+            }
+        }
+        assertEquals(1f, MotionScene(enabled = false).planeOverscan(w, h), 0f)
+    }
 }

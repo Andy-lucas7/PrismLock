@@ -8,7 +8,7 @@ import kotlin.math.tanh
 
 /**
  * Pure math parallax motion filter (zero Android dependencies):
- * - Out-of-order timestamp rejection & >100ms gap reset
+ * - Out-of-order timestamp rejection & >100ms gap re-anchor (output held, no jump)
  * - Auto-recentering high-pass reference (tau = 1.5s)
  * - One Euro Filter (minCutoff = 1.0Hz, beta = 0.02)
  * - 0.6 deg dead zone
@@ -90,16 +90,13 @@ class MotionFilter(
         lastTimestampNs = timestampNs
 
         if (dt > maxGapSec) {
-            // Re-anchor smoothly after a pause without jumping
-            refX = angleXRad
-            refY = angleYRad
-            filtX = 0f
-            filtY = 0f
+            // Pausa do sensor: reancora a referência no ângulo atual preservando o estado filtrado, então a
+            // saída fica onde estava (zerar aqui fazia a cena pular para o centro) e o passa-alta recentra suave.
+            refX = angleXRad - filtX
+            refY = angleYRad - filtY
             dFiltX = 0f
             dFiltY = 0f
-            outX = 0f
-            outY = 0f
-            return 0f to 0f
+            return outX to outY
         }
 
         // High-pass auto-recenter reference (any comfortable holding angle becomes neutral)

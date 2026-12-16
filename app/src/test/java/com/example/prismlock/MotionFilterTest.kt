@@ -48,14 +48,25 @@ class MotionFilterTest {
     }
 
     @Test
-    fun timestampGapOver100MsResetsWithoutJumping() {
+    fun timestampGapOver100MsReanchorsWithoutJumping() {
         val filter = MotionFilter()
-        filter.update(0f, 0f, 1_000_000_000L)
-        filter.update(deg(10f), deg(10f), 1_016_000_000L)
-        // 300ms gap with large orientation change -> must reset cleanly to 0
-        val (x, y) = filter.update(deg(60f), deg(-45f), 1_316_000_000L)
-        assertEquals(0f, x, 0.0001f)
-        assertEquals(0f, y, 0.0001f)
+        var ts = 1_000_000_000L
+        filter.update(0f, 0f, ts)
+        var before = 0f to 0f
+        for (i in 1..6) {
+            ts += 16_000_000L
+            before = filter.update(deg(10f), deg(10f), ts)
+        }
+        assertTrue(abs(before.first) > 0.01f)
+        // 300ms gap with large orientation change -> output stays where it was (no snap to center, no jump)
+        ts += 300_000_000L
+        val (x, y) = filter.update(deg(60f), deg(-45f), ts)
+        assertEquals(before.first, x, 0.0001f)
+        assertEquals(before.second, y, 0.0001f)
+        // Next sample at the same orientation continues smoothly from there
+        ts += 16_000_000L
+        val (nx, ny) = filter.update(deg(60f), deg(-45f), ts)
+        assertTrue(abs(nx - x) < 0.05f && abs(ny - y) < 0.05f)
     }
 
     @Test
